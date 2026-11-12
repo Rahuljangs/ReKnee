@@ -1,0 +1,13 @@
+{
+  "name": "reeknee", "private": true, "version": "0.1.0", "packageManager": "pnpm@11.25.0",
+  "scripts": {
+    "dev": "pnpm --parallel --filter @reeknee/api --filter @reeknee/mobile dev",
+    "dev:api": "pnpm --filter @reeknee/api dev",
+    "dev:mobile": "pnpm --filter @reeknee/mobile dev",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r --if-present test",
+    "build:web": "pnpm --filter @reeknee/mobile build:web",
+    "db:up": "bash scripts/db.sh"
+  },
+  "devDependencies": { "typescript": "7.0.2", "tsx": "4.23.15", "@types/node": "^24.0.0" }
+}

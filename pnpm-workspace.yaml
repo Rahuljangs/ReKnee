@@ -1,0 +1,9 @@
+packages:
+  - apps/*
+  - packages/*
+allowBuilds:
+  esbuild: true
+minimumReleaseAgeExclude:
+  - '@langchain/core@1.4.0'
+  - expo-sqlite@58.0.17
+  - expo@58.0.25

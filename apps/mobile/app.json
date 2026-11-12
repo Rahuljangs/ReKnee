@@ -1,0 +1,45 @@
+{
+  "expo": {
+    "name": "ReeKnee",
+    "slug": "reeknee",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "scheme": "reeknee",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "app.reeknee.companion"
+    },
+    "android": {
+      "package": "app.reeknee.companion",
+      "adaptiveIcon": {
+        "backgroundColor": "#F7F8F2"
+      },
+      "allowBackup": false
+    },
+    "web": {
+      "bundler": "metro",
+      "name": "ReeKnee \u00b7 A little support, every day",
+      "output": "single"
+    },
+    "plugins": [
+      [
+        "expo-sqlite",
+        {
+          "useSQLCipher": true
+        }
+      ],
+      "expo-secure-store",
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "Allow ReeKnee to listen when you choose to dictate a message.",
+          "speechRecognitionPermission": "Allow ReeKnee to turn your speech into an editable message."
+        }
+      ]
+    ],
+    "extra": {
+      "previewOnly": true
+    }
+  }
+}

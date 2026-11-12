@@ -1,0 +1,26 @@
+[Unit]
+Description=ReeKnee durable follow-up worker
+After=network-online.target postgresql.service reeknee-api.service
+Wants=network-online.target
+
+[Service]
+User=reeknee
+Group=reeknee
+WorkingDirectory=/opt/reeknee/current/apps/api
+Environment=PATH=/opt/codeg-hive/node-v22.23.4-linux-arm64/bin:/usr/bin:/bin
+EnvironmentFile=/etc/reeknee/preview.env
+ExecStart=/opt/codeg-hive/node-v22.23.4-linux-arm64/bin/node /opt/reeknee/current/apps/api/node_modules/tsx/dist/cli.mjs src/worker.ts
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/reeknee
+MemoryHigh=256M
+MemoryMax=384M
+CPUQuota=25%
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

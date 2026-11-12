@@ -1,0 +1,19 @@
+services:
+  postgres:
+    image: postgres:18-alpine@sha256:9ba53c7d41ea093baf5c1ba635ba5434c4f979880527d49bb7d9237d3193085b
+    container_name: reeknee-postgres
+    environment:
+      POSTGRES_USER: reeknee
+      POSTGRES_PASSWORD: local-development-only
+      POSTGRES_DB: reeknee
+    ports:
+      - "127.0.0.1:15432:5432"
+    volumes:
+      - reeknee_db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U reeknee"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+volumes:
+  reeknee_db:

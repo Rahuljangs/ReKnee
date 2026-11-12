@@ -1,0 +1,5 @@
+{
+  "name":"@reeknee/api","version":"0.1.0","private":true,"type":"module",
+  "scripts":{"dev":"tsx watch src/main.ts","start":"tsx src/main.ts","worker":"tsx src/worker.ts","typecheck":"tsc --noEmit","test":"tsx --test test/*.test.ts"},
+  "dependencies":{"@reeknee/contracts":"workspace:*","@reeknee/domain":"workspace:*","@reeknee/agent":"workspace:*","@reeknee/knowledge":"workspace:*","fastify":"5.12.8","@fastify/cors":"11.4.1","@fastify/rate-limit":"11.2.2","@fastify/static":"10.1.10","pg-boss":"12.38.2","tsx":"4.23.15","zod":"4.6.7"}
+}

@@ -1,0 +1,9 @@
+import type { Preferences, Profile, Resource } from '@reeknee/contracts';
+
+export const resources: Resource[] = [
+  { id:'aspetar-aclr-guideline', title:'Rehabilitation after ACL reconstruction', publisher:'Aspetar', url:'https://www.aspetar.com/en/professionals/aspetar-clinical-guidelines/recommendations-on-rehabilitation-after-aclr', summary:'A clinical guideline to discuss with your rehabilitation team. Individual restrictions and clinical criteria determine progression.', topic:'rehabilitation',type:'guideline',reviewStatus:'reference_only',publishedLabel:'2023 guideline; clinical reference' },
+  { id:'aaos-acl-patient-summary',title:'ACL injuries: patient guideline summary',publisher:'American Academy of Orthopaedic Surgeons',url:'https://orthoinfo.aaos.org/globalassets/pdfs/acl-injuries-cpg_pls_final.pdf',summary:'Patient education about ACL injuries and the information used in clinical decisions. It cannot establish the condition of your graft.',topic:'understanding your knee',type:'article',reviewStatus:'reference_only',publishedLabel:'AAOS patient summary' },
+  { id:'medlineplus-acl-aftercare',title:'ACL reconstruction: discharge information',publisher:'MedlinePlus / U.S. National Library of Medicine',url:'https://medlineplus.gov/ency/patientinstructions/000189.htm',summary:'General recovery and discharge education. Your own surgical team’s instructions take priority over general examples.',topic:'aftercare',type:'article',reviewStatus:'reference_only',publishedLabel:'Patient education; check source for revision date' },
+];
+export const demoProfile: Profile = { name:'Alex',side:'unspecified',surgeryDate:null,procedure:'ACL reconstruction — synthetic demo; details unconfirmed',graftType:null,restrictions:[],demo:true };
+export const defaultPreferences: Preferences = {language:'en',responseStyle:'brief',encouragement:'gentle',followupsEnabled:false,timezone:'Asia/Kolkata',quietStart:21,quietEnd:8};
