@@ -4,6 +4,36 @@
 set -euo pipefail
 NODE_BIN=/opt/codeg-hive/node-v22.23.4-linux-arm64/bin
 export PATH="$NODE_BIN:/opt/reeknee/tools/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+previous_release=$(readlink -f /opt/reeknee/current 2>/dev/null || true)
+activated=false
+candidate=''
+fragment=''
+backup=''
+had_fragment=false
+caddy_installed=false
+finish() {
+  status=$?
+  trap - EXIT
+  if test "$status" -ne 0; then
+    if "$caddy_installed" && test -n "$backup"; then
+      cp -p "$backup" /etc/caddy/Caddyfile
+      if "$had_fragment"; then cp -p "$backup.fragment" /etc/caddy/reeknee.caddy; else rm -f /etc/caddy/reeknee.caddy; fi
+      systemctl reload caddy || true
+    fi
+    if "$activated"; then
+      if test -n "$previous_release" && test -d "$previous_release"; then
+        ln -sfn "$previous_release" /opt/reeknee/current
+        systemctl restart reeknee-api reeknee-worker || true
+      else
+        systemctl stop reeknee-api reeknee-worker || true
+      fi
+    fi
+  fi
+  if test -n "$candidate"; then rm -f "$candidate"; fi
+  if test -n "$fragment"; then rm -f "$fragment"; fi
+  exit "$status"
+}
+trap finish EXIT
 test "$(uname -m)" = aarch64
 test -x "$NODE_BIN/node"
 test -f /srv/codeg/projects/reeknee/pnpm-lock.yaml
@@ -44,6 +74,7 @@ pnpm install --filter '@reeknee/api...' --prod --frozen-lockfile
 chown -R root:root "$release"
 chmod -R a+rX "$release"
 ln -sfn "$release" /opt/reeknee/current
+activated=true
 install -m 0644 infrastructure/reeknee-api.service /etc/systemd/system/reeknee-api.service
 install -m 0644 infrastructure/reeknee-worker.service /etc/systemd/system/reeknee-worker.service
 systemctl daemon-reload
@@ -57,18 +88,17 @@ curl --fail --silent http://127.0.0.1:3100/health
 fragment=$(mktemp /etc/caddy/reeknee.fragment.XXXXXX)
 install -m 0644 infrastructure/reeknee.caddy "$fragment"
 candidate=$(mktemp /etc/caddy/Caddyfile.reeknee.XXXXXX)
-trap 'rm -f "$candidate" "$fragment"' EXIT
 cp /etc/caddy/Caddyfile "$candidate"
 sed -i '\|^import /etc/caddy/reeknee.caddy$|d' "$candidate"
 printf '\nimport %s\n' "$fragment" >> "$candidate"
 caddy validate --config "$candidate" --adapter caddyfile
 backup="/etc/caddy/Caddyfile.before-reeknee-$(date -u +%Y%m%dT%H%M%SZ)"
 cp -p /etc/caddy/Caddyfile "$backup"
-had_fragment=false
 if test -f /etc/caddy/reeknee.caddy; then cp -p /etc/caddy/reeknee.caddy "$backup.fragment"; had_fragment=true; fi
 install -m 0644 "$fragment" /etc/caddy/reeknee.caddy
 sed -i "s|^import $fragment$|import /etc/caddy/reeknee.caddy|" "$candidate"
 install -m 0644 "$candidate" /etc/caddy/Caddyfile
+caddy_installed=true
 if ! systemctl reload caddy; then
   cp -p "$backup" /etc/caddy/Caddyfile
   if "$had_fragment"; then cp -p "$backup.fragment" /etc/caddy/reeknee.caddy; else rm -f /etc/caddy/reeknee.caddy; fi

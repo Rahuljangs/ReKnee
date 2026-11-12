@@ -1,12 +1,15 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 import * as Crypto from 'expo-crypto';
+import { fetch as expoFetch } from 'expo/fetch';
+import { consumeEvents } from './stream';
+import {beginChatAttempt,recoverInterruptedChats} from './queueRecovery';
 import type { ChatResponse, Command, CommandDraft, CommandResult, SessionResponse, Snapshot } from '@reeknee/contracts';
 import { readValue, writeValue } from './storage';
 import { createSessionFence, readSessionCache, type SessionCache } from './sessionScope';
 
 type Session = Pick<SessionResponse, 'token' | 'expiresAt'> & { cacheId: string };
-export type Queued = { id: string; status: 'pending' | 'conflict' | 'failed'; error?: string; retryable?: boolean; createdAt: string } & ({ kind: 'command'; command: Command } | { kind: 'chat'; content: string });
+export type Queued = { id: string; status: 'pending' | 'conflict' | 'failed'; error?: string; retryable?: boolean; attemptedAt?:string; createdAt: string } & ({ kind: 'command'; command: Command } | { kind: 'chat'; content: string; conversationId?: string });
 const configured = process.env.EXPO_PUBLIC_API_URL?.replace(/\/$/, '');
 export const apiBase = configured ?? (Platform.OS === 'web' && typeof location !== 'undefined' ? (location.port === '8081' ? `${location.protocol}//${location.hostname}:3100` : location.origin) : 'http://localhost:3100');
 class RequestError extends Error { constructor(public status: number, message: string, public code?: string) { super(message); } }
@@ -19,9 +22,13 @@ async function request<T>(path: string, token?: string, body?: unknown, method?:
     return data as T;
   } finally { clearTimeout(timeout); }
 }
-type Store = { provider: 'demo'|'hive'|null; snapshot: Snapshot | null; queue: Queued[]; loading: boolean; syncing: boolean; online: boolean; error: string | null; toast: string | null; start: (code?: string) => Promise<void>; refresh: () => Promise<void>; run: (command: CommandDraft) => Promise<void>; chat: (text: string) => Promise<void>; discard: (id: string) => Promise<void>; retry: () => Promise<void>; retryItem: (id:string) => Promise<void>; dismiss: () => void; reset: () => Promise<void>; exportData: () => Promise<Snapshot>; deleteAccount: () => Promise<void> };
+export interface ActiveTurn { id:string; conversationId:string; phase:string; label:string; text:string }
+export interface VoiceSettings { voiceId:string|null; rate:number }
+type Store = { activeConversationId:string|null; activeTurn:ActiveTurn|null; selectConversation:(id:string)=>Promise<void>; newConversation:()=>Promise<void>; api:<T>(path:string,body?:unknown,method?:string)=>Promise<T>; voiceSettings:VoiceSettings; saveVoiceSettings:(settings:VoiceSettings)=>Promise<void>; provider: 'demo'|'hive'|null; snapshot: Snapshot | null; queue: Queued[]; loading: boolean; syncing: boolean; online: boolean; error: string | null; toast: string | null; start: (code?: string) => Promise<void>; refresh: () => Promise<void>; run: (command: CommandDraft) => Promise<void>; chat: (text: string) => Promise<void>; discard: (id: string) => Promise<void>; retry: () => Promise<void>; retryItem: (id:string) => Promise<void>; dismiss: () => void; reset: () => Promise<void>; exportData: () => Promise<Snapshot>; deleteAccount: () => Promise<void> };
 const Context = createContext<Store | null>(null);
 export function StoreProvider({ children }: { children: React.ReactNode }) {
+  const [activeConversationId,setActiveConversationId]=useState<string|null>(null); const [activeTurn,setActiveTurn]=useState<ActiveTurn|null>(null); const [voiceSettings,setVoiceSettings]=useState<VoiceSettings>({voiceId:null,rate:.9});
+  const selectedConversation=useRef<string|null>(null), pendingConversationCreate=useRef<string|null>(null);
   const [provider,setProvider]=useState<'demo'|'hive'|null>(null); const [snapshot, setSnapshot] = useState<Snapshot | null>(null); const [queue, setQueue] = useState<Queued[]>([]);
   const [loading, setLoading] = useState(true); const [syncing, setSyncing] = useState(false); const [online, setOnline] = useState(true);
   const [error, setError] = useState<string | null>(null); const [toast, setToast] = useState<string | null>(null);
@@ -40,13 +47,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const owner = session.current;
     if (!fence.current(scope) || !owner || next.revision < revision.current) return false;
     revision.current = next.revision; setSnapshot(next);
+    if (!next.conversations?.some(conversation=>conversation.id===selectedConversation.current&&!conversation.archived)) { const selected=next.conversations?.find(conversation=>conversation.id===next.defaultConversationId&&!conversation.archived)?.id??next.conversations?.find(conversation=>!conversation.archived)?.id??next.defaultConversationId??null; selectedConversation.current=selected;setActiveConversationId(selected); }
     return fence.enqueue(scope, () => writeValue('snapshot', { sessionId: owner.cacheId, value: next } satisfies SessionCache<Snapshot>));
   }, [fence]);
   const clearLocal = useCallback(async (scope: number) => {
     if (!fence.current(scope)) return;
     session.current = null; queued.current = []; revision.current = -1;
-    setSnapshot(null); setQueue([]); setError(null); setToast(null);
-    await fence.enqueue(scope, async () => { await Promise.all(['session', 'snapshot', 'queue'].map(key => writeValue(key, null))); });
+    setSnapshot(null); setQueue([]); setError(null); setToast(null); setActiveTurn(null);selectedConversation.current=null;setActiveConversationId(null);pendingConversationCreate.current=null;setVoiceSettings({voiceId:null,rate:.9});
+    await fence.enqueue(scope, async () => { await Promise.all(['session', 'snapshot', 'queue', 'activeConversation', 'voiceSettings'].map(key => writeValue(key, null))); });
   }, [fence]);
   const refresh = useCallback(async () => {
     const owner = session.current, scope = fence.capture();
@@ -58,6 +66,28 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (fence.current(scope)) { setOnline(true); setError(null); }
     } catch (e) { if (fence.current(scope)) { setOnline(false); if (e instanceof RequestError) setError(e.message); } }
   }, [accept, fence]);
+  const streamChat = useCallback(async (owner:Session, scope:number, item:Extract<Queued,{kind:'chat'}>):Promise<ChatResponse> => {
+    const conversationId=item.conversationId;
+    if(!conversationId)throw new RequestError(400,'This message has no saved conversation. Discard it and send a new one.','CONVERSATION_MISSING');
+    if(!fence.current(scope))throw new Error('Your session changed.');
+    setActiveTurn({id:item.id,conversationId:conversationId??'',phase:'connecting',label:'Getting ready…',text:''});
+    const abort=new AbortController();const timeout=setTimeout(()=>abort.abort(),180000);let completed:ChatResponse|undefined;
+    try {
+      const response=await expoFetch(`${apiBase}/v1/chat/stream`,{method:'POST',headers:{'Content-Type':'application/json',Accept:'text/event-stream',Authorization:`Bearer ${owner.token}`},body:JSON.stringify({messageId:item.id,content:item.content,conversationId}),signal:abort.signal});
+      if(!response.ok){const data=await response.json().catch(()=>null);throw new RequestError(response.status,data?.error?.message??`Request failed (${response.status}).`,data?.error?.code);}
+      if(!response.body)throw new Error('This connection does not support streaming.');
+      await consumeEvents(response.body,frame=>{
+        if(!fence.current(scope)){abort.abort();return;}
+        const value=frame.data as Record<string,unknown>;
+        if(frame.event==='status'&&typeof value.label==='string')setActiveTurn(previous=>previous?.id===item.id?{...previous,phase:String(value.phase??'working'),label:value.label as string,...(value.phase==='writing'?{text:''}:{})}:previous);
+        if(frame.event==='delta'&&typeof value.text==='string')setActiveTurn(previous=>previous?.id===item.id?{...previous,phase:'writing',label:'Writing a response',text:previous.text+value.text}:previous);
+        if(frame.event==='complete')completed=(value.result??value) as unknown as ChatResponse;
+        if(frame.event==='error')throw new RequestError(503,String(value.message??'The response could not finish.'),String(value.code??'PROVIDER_ERROR'));
+      });
+      if(!completed?.snapshot||!completed.message)throw new Error('The connection ended before the response was saved. Retry this message when you’re ready.');
+      return completed;
+    } finally {clearTimeout(timeout);if(fence.current(scope))setActiveTurn(null);}
+  },[fence]);
   const flush = useCallback(async () => {
     const owner = session.current, scope = fence.capture();
     if (busy.current !== null || !owner || transitioning.current) return; busy.current = scope; setSyncing(true);
@@ -68,11 +98,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         try {
           const result = item.kind === 'command'
             ? await request<CommandResult>('/v1/commands', owner.token, item.command)
-            : await request<ChatResponse>('/v1/chat', owner.token, { messageId: item.id, content: item.content });
+            : await beginChatAttempt(queued.current,item.id,next=>saveQueue(next,scope),()=>streamChat(owner,scope,item));
           if (!fence.current(scope)) break;
           if ('provider' in result) setProvider(result.provider);
           await accept(result.snapshot, scope);
           if (!fence.current(scope)) break;
+          if(item.kind==='command'&&item.command.type==='conversation.create'&&pendingConversationCreate.current===item.id&&'entityId' in result&&result.entityId){selectedConversation.current=result.entityId;setActiveConversationId(result.entityId);pendingConversationCreate.current=null;await fence.enqueue(scope,()=>writeValue('activeConversation',{sessionId:owner.cacheId,value:result.entityId}));}
           await saveQueue(queued.current.filter(q => q.id !== item.id), scope);
           if (fence.current(scope)) { setOnline(true); setError(null); }
         } catch (e) {
@@ -95,18 +126,21 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         }
       }
     } finally { if (busy.current === scope) busy.current = null; if (fence.current(scope)) setSyncing(false); }
-  }, [accept, saveQueue, refresh, fence]);
+  }, [accept, saveQueue, refresh, fence, streamChat]);
   useEffect(() => { let mounted = true; const scope = fence.capture(); void request<{provider:'demo'|'hive'}>('/health').then(h=>{if(mounted)setProvider(h.provider);}).catch(()=>{}); (async () => {
     try {
-      const [saved, cached, pending] = await Promise.all([readValue<Session>('session'), readValue<SessionCache<Snapshot>>('snapshot'), readValue<SessionCache<Queued[]>>('queue')]);
+      const [saved, cached, pending, conversation, voice] = await Promise.all([readValue<Session>('session'), readValue<SessionCache<Snapshot>>('snapshot'), readValue<SessionCache<Queued[]>>('queue'),readValue<SessionCache<string>>('activeConversation'),readValue<SessionCache<VoiceSettings>>('voiceSettings')]);
       if (!mounted || !fence.current(scope)) return;
       if (saved) {
         const scoped = typeof saved.cacheId === 'string' && saved.cacheId.length > 0;
         const owner = { ...saved, cacheId: scoped ? saved.cacheId : Crypto.randomUUID() };
         session.current = owner;
+        const restoredConversation=scoped?readSessionCache(conversation,owner.cacheId):null;selectedConversation.current=restoredConversation;setActiveConversationId(restoredConversation);
+        const restoredVoice=scoped?readSessionCache(voice,owner.cacheId):null;if(restoredVoice)setVoiceSettings(restoredVoice);
         const cachedSnapshot = scoped ? readSessionCache(cached, owner.cacheId) : null;
-        if (cachedSnapshot) { revision.current = cachedSnapshot.revision; setSnapshot(cachedSnapshot); }
-        queued.current = scoped ? readSessionCache(pending, owner.cacheId) ?? [] : []; setQueue(queued.current);
+        if (cachedSnapshot?.progress && Array.isArray(cachedSnapshot.conversations)) { revision.current = cachedSnapshot.revision; setSnapshot(cachedSnapshot); }
+        queued.current = recoverInterruptedChats(scoped ? readSessionCache(pending, owner.cacheId) ?? [] : []); setQueue(queued.current);
+        if(scoped)await fence.enqueue(scope,()=>writeValue('queue',{sessionId:owner.cacheId,value:queued.current} satisfies SessionCache<Queued[]>));
         if (!scoped) {
           // Migrate legacy previews without assuming the old cache belongs to this token.
           await fence.enqueue(scope, async () => { await writeValue('session', owner); await writeValue('snapshot', null); await writeValue('queue', null); });
@@ -145,8 +179,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (fence.current(scope)) await flush();
   };
   const chat = async (content: string) => {
-    const scope = requireSession(), id = Crypto.randomUUID();
-    await saveQueue([...queued.current, { id, kind: 'chat', content, status: 'pending', createdAt: new Date().toISOString() }], scope);
+    const scope = requireSession(), id = Crypto.randomUUID();const conversationId=selectedConversation.current??snapshot?.defaultConversationId;if(!conversationId)throw new Error('Wait for your conversation to load before sending.');
+    await saveQueue([...queued.current, { id, kind: 'chat', content, conversationId, status: 'pending', createdAt: new Date().toISOString() }], scope);
     if (fence.current(scope)) await flush();
   };
   const reset = async () => {
@@ -177,8 +211,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     catch (e) { if (fence.current(scope)) throw e; }
     finally { if (fence.current(scope)) transitioning.current = false; }
   };
+  const api=useCallback(async <T,>(path:string,body?:unknown,method?:string):Promise<T>=>{
+    const owner=session.current,scope=fence.capture();if(!owner||transitioning.current)throw new Error('Open a preview first.');
+    const result=await request<T>(path,owner.token,body,method);
+    if(!fence.current(scope))throw new Error('Your session changed. Please try again.');return result;
+  },[fence]);
+  const selectConversation=async(id:string)=>{const scope=requireSession(),owner=session.current!;selectedConversation.current=id;setActiveConversationId(id);await fence.enqueue(scope,()=>writeValue('activeConversation',{sessionId:owner.cacheId,value:id}));};
+  const newConversation=async()=>{if(busy.current!==null)throw new Error('Let this response finish before opening a new chat.');const scope=requireSession(),operationId=Crypto.randomUUID();pendingConversationCreate.current=operationId;await saveQueue([...queued.current,{id:operationId,kind:'command',command:{type:'conversation.create',operationId,payload:{title:'New chat'}},status:'pending',createdAt:new Date().toISOString()}],scope);if(fence.current(scope))await flush();};
+  const saveVoiceSettings=async(settings:VoiceSettings)=>{const scope=requireSession(),owner=session.current!;setVoiceSettings(settings);await fence.enqueue(scope,()=>writeValue('voiceSettings',{sessionId:owner.cacheId,value:settings}));};
   const retryItem = async(id:string) => { const scope = requireSession(); await saveQueue(queued.current.map(q=>q.id===id&&q.retryable?{...q,status:'pending',error:undefined}:q), scope); if (fence.current(scope)) await flush(); };
   const discard = async(id:string) => { const scope = requireSession(); await saveQueue(queued.current.filter(q => q.id !== id), scope); };
-  return <Context.Provider value={{ provider, snapshot, queue, loading, syncing, online, error, toast, start, refresh, run, chat, discard, retry: flush, retryItem, dismiss: () => { setError(null); setToast(null); }, reset, exportData, deleteAccount }}>{children}</Context.Provider>;
+  return <Context.Provider value={{ activeConversationId, activeTurn,selectConversation,newConversation,api,voiceSettings,saveVoiceSettings,provider, snapshot, queue, loading, syncing, online, error, toast, start, refresh, run, chat, discard, retry: flush, retryItem, dismiss: () => { setError(null); setToast(null); }, reset, exportData, deleteAccount }}>{children}</Context.Provider>;
 }
 export function useStore() { const store = useContext(Context); if (!store) throw new Error('StoreProvider missing'); return store; }

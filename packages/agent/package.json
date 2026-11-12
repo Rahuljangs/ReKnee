@@ -12,6 +12,7 @@
     "@langchain/core": "1.4.0",
     "@langchain/langgraph": "1.7.3",
     "@reeknee/contracts": "workspace:*",
+    "@reeknee/knowledge": "workspace:*",
     "zod": "4.6.7"
   }
 }

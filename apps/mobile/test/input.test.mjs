@@ -1,0 +1,2 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';import {shouldSendKey} from '../src/input.ts';
+test('Enter sends; Shift+Enter and composing IME never send',()=>{assert.equal(shouldSendKey({key:'Enter'}),true);for(const event of [{key:'Enter',shiftKey:true},{key:'Enter',isComposing:true},{key:'Enter',keyCode:229},{key:'a'}])assert.equal(shouldSendKey(event),false);assert.equal(shouldSendKey({key:'Enter'},true),false);});

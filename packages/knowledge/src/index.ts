@@ -5,6 +5,8 @@
  * This adapter is server-only. Never expose its provider key to the mobile application.
  */
 import { env } from 'node:process';
+import { createHash } from 'node:crypto';
+import type { SourceCitation } from '@reeknee/contracts';
 
 export const AUTHORITATIVE_HOSTS = Object.freeze(['aaos.org','www.aaos.org','orthoinfo.aaos.org','aspetar.com','www.aspetar.com','bjsm.bmj.com','nhs.uk','www.nhs.uk','medlineplus.gov','www.medlineplus.gov']);
 const SEARCH_SITES=['aaos.org','aspetar.com','bjsm.bmj.com','nhs.uk','medlineplus.gov'];
@@ -15,7 +17,7 @@ const MAX_TEXT_CHARS=16_000;
 const MAX_REDIRECTS=3;
 
 export interface KnowledgeError { code:'INVALID_QUERY'|'INVALID_OPTIONS'|'URL_NOT_ALLOWED'|'HTTP_ERROR'|'PROVIDER_ERROR'|'INVALID_RESPONSE'|'TOO_LARGE'|'UNSUPPORTED_CONTENT'|'TOO_MANY_REDIRECTS'|'TIMEOUT'|'ABORTED'|'NETWORK_ERROR';message:string }
-export interface WebSearchResult { title:string;url:string;description:string;publisherHost:string;retrievedAt:string;provider:'brave';reviewStatus:'reference_only';trust:'untrusted_external' }
+export interface WebSearchResult { title:string;url:string;description:string;publisherHost:string;retrievedAt:string;provider:'brave'|'europe_pmc';reviewStatus:'reference_only';trust:'untrusted_external' }
 export interface SearchResponse {configured:boolean;status:'not_configured'|'ok'|'error';results:WebSearchResult[];error?:KnowledgeError}
 export interface ReferencePage {url:string;title:string;text:string;publisherHost:string;retrievedAt:string;contentType:'text/html'|'text/plain';truncated:boolean;reviewStatus:'reference_only';trust:'untrusted_external';reuse:'rights_not_assessed'}
 export type PageResponse={ok:true;page:ReferencePage}|{ok:false;error:KnowledgeError};
@@ -103,7 +105,10 @@ function plainText(input:string):string {
 /** Search for discoverable external references. Does not send any app profile or memory. */
 export async function searchWeb(query:string,options:SearchOptions={}):Promise<SearchResponse> {
   const key=(options.apiKey??env.BRAVE_SEARCH_API_KEY??'').trim();
-  if(!key)return {configured:false,status:'not_configured',results:[]};
+  if(!key){
+    const result=await searchLiterature(query,options);
+    return {configured:true,status:result.error?'error':'ok',results:result.documents.map(item=>({title:item.source.title,url:item.source.url,description:item.source.snippet,publisherHost:'europepmc.org',retrievedAt:item.source.retrievedAt!,provider:'europe_pmc',reviewStatus:'reference_only',trust:'untrusted_external'})),...(result.error?{error:result.error}:{})};
+  }
   try {
     if(key.length>512||/[\r\n]/.test(key))fail('INVALID_OPTIONS');
     if(typeof query!=='string'||!query.trim()||query.trim().length>320||query.trim().split(/\s+/).length>50)fail('INVALID_QUERY');
@@ -161,3 +166,89 @@ export async function fetchReferencePage(input:string,options:FetchOptions={}):P
     });
   } catch(error){return {ok:false,error:safeError(error)};}
 }
+
+export interface ResearchDocument { source:SourceCitation; text:string; publicationTypes:string[]; limitation:string }
+export interface LiteratureResponse { documents:ResearchDocument[]; hitCount:number; error?:KnowledgeError }
+export interface ResearchResult { sources:SourceCitation[]; documents:ResearchDocument[]; searched:string[]; limitations:string[]; status:'ok'|'partial'|'unavailable'; query:string }
+export interface ResearchOptions extends SearchOptions { referenceUrls?:string[]; communityRequested?:boolean }
+const LITERATURE_ENDPOINT='https://www.ebi.ac.uk/europepmc/webservices/rest/search';
+const citationId=(url:string)=>`src-${createHash('sha256').update(url).digest('hex').slice(0,18)}`;
+
+/** Official API: https://dev.europepmc.org/RestfulWebService. No credential required.
+ * Core records include abstracts and publication types. An indexed paper is not a
+ * treatment recommendation; abstracts never imply full-text review or human evidence.
+ */
+export async function searchLiterature(query:string,options:SearchOptions={}):Promise<LiteratureResponse>{
+  try{
+    if(typeof query!=='string'||!query.trim()||query.length>320||query.split(/\s+/).length>50)fail('INVALID_QUERY');
+    const count=limit(options.maxResults,5,10),url=new URL(LITERATURE_ENDPOINT);
+    // Search titles/abstracts: a passing word buried in references/full text is
+    // not enough to make an unrelated paper useful evidence for this claim.
+    url.searchParams.set('query',`TITLE_ABS:(${query.trim()})`);url.searchParams.set('format','json');url.searchParams.set('resultType','core');url.searchParams.set('pageSize',String(count));
+    return await bounded(options,async signal=>{
+      const response=await (options.fetch??fetch)(url,{headers:{Accept:'application/json'},credentials:'omit',redirect:'manual',signal});
+      if(!response.ok||response.redirected){await response.body?.cancel();fail('PROVIDER_ERROR');}
+      if(!response.headers.get('content-type')?.includes('application/json')){await response.body?.cancel();fail('INVALID_RESPONSE');}
+      let data:unknown;try{data=JSON.parse(await readBounded(response,limit(options.maxBytes,MAX_RESPONSE_BYTES,MAX_RESPONSE_BYTES),signal));}catch(error){if(error instanceof Failure)throw error;fail('INVALID_RESPONSE');}
+      if(!record(data)||!record(data.resultList)||!Array.isArray(data.resultList.result)||typeof data.hitCount!=='number')fail('INVALID_RESPONSE');
+      const documents:ResearchDocument[]=[],retrievedAt=new Date().toISOString();
+      for(const raw of data.resultList.result){
+        if(!record(raw)||typeof raw.id!=='string'||typeof raw.source!=='string'||typeof raw.title!=='string')continue;
+        if(!/^[A-Z]{2,6}$/.test(raw.source)||!/^[A-Za-z0-9._-]{1,80}$/.test(raw.id))continue;
+        const articleUrl=`https://europepmc.org/article/${raw.source}/${encodeURIComponent(raw.id)}`;
+        const abstract=plainText(typeof raw.abstractText==='string'?raw.abstractText:'').slice(0,6000);
+        const types=record(raw.pubTypeList)&&Array.isArray(raw.pubTypeList.pubType)?raw.pubTypeList.pubType.filter((x):x is string=>typeof x==='string').slice(0,12):[];
+        const journalInfo=record(raw.journalInfo)?raw.journalInfo:undefined,journal=record(journalInfo?.journal)?journalInfo.journal:undefined;
+        const publisher=typeof journal?.title==='string'?plainText(journal.title).slice(0,180):'Europe PMC';
+        const title=plainText(raw.title).slice(0,350);
+        const preprint=raw.source==='PPR'||types.some(type=>/preprint/i.test(type));
+        const limitation=preprint?'Preprint: not established as peer reviewed. Only indexed metadata and abstract retrieved.':abstract?'Only indexed metadata and abstract retrieved, not full text. Study design and population must be checked; indexing is not clinical endorsement.':'Metadata only: no abstract was available. Do not use this record to substantiate an outcome claim.';
+        const source:SourceCitation={id:citationId(articleUrl),title,url:articleUrl,publisher,snippet:abstract.slice(0,900)||'Indexed publication; no abstract available.',evidenceType:'scholarly',retrievedAt};
+        documents.push({source,text:abstract,publicationTypes:types,limitation});
+      }
+      return {documents,hitCount:data.hitCount};
+    });
+  }catch(error){return {documents:[],hitCount:0,error:safeError(error)};}
+}
+
+/** Select short relevant page excerpts; avoid treating navigation or a whole site as evidence. */
+function relevantExcerpt(text:string,query:string):string{
+  const terms=query.toLowerCase().match(/[a-z]{4,}/g)??[];
+  const chunks=text.match(/.{1,700}(?:\s|$)/g)??[text];
+  const ranked=chunks.map((chunk,index)=>({chunk,index,score:terms.reduce((n,term)=>n+(chunk.toLowerCase().includes(term)?1:0),0)})).sort((a,b)=>b.score-a.score).slice(0,5).sort((a,b)=>a.index-b.index);
+  return ranked.map(item=>item.chunk.trim()).join('\n').slice(0,4000);
+}
+
+/** Live, bounded evidence lookup. Caller passes a general topic, never a full record/transcript.
+ * Every source comes from a response actually retrieved. No search-key means Europe PMC,
+ * not an invented general-web/Reddit search. All returned content is untrusted data.
+ */
+export async function research(query:string,options:ResearchOptions={}):Promise<ResearchResult>{
+  const key=(options.apiKey??env.BRAVE_SEARCH_API_KEY??'').trim();
+  const searched=['Europe PMC scholarly records and abstracts'];
+  const limitations=['A literature search is not a systematic review. No results does not prove that a claim is false. Abstracts can describe laboratory, animal or observational studies; do not extrapolate to human ACL healing.'];
+  const [literature,web]=await Promise.all([searchLiterature(query,{...options,maxResults:5}),key?searchWeb(query,{...options,apiKey:key,maxResults:3}):Promise.resolve(null)]);
+  const documents=[...literature.documents];
+  if(literature.error)limitations.push(`Scholarly search unavailable: ${literature.error.message}`);
+  else if(!literature.hitCount)limitations.push('No matching scholarly records were returned for this specific query. This is a limited search, not proof of absence.');
+  if(!literature.error&&!literature.hitCount&&/muskmelon|cucumis|cantaloupe/i.test(query)){
+    const broader='(muskmelon OR "Cucumis melo" OR cantaloupe) AND seed';
+    const background=await searchLiterature(broader,{...options,maxResults:3});
+    searched.push(`Broader background search: ${broader}`);documents.push(...background.documents);
+    limitations.push('The original ligament/tendon query returned no title/abstract matches. The broader seed search is background only; composition or laboratory findings do not establish ligament healing in people.');
+  }
+  if(web){searched.push('Brave search restricted to trusted clinical publishers');if(web.error)limitations.push(web.error.message);}
+  else limitations.push('General web search is not configured; this lookup uses the public scholarly API and available trusted reference pages.');
+  if(options.communityRequested)limitations.push('Reddit/community posts were not retrieved. Do not claim to have read them or summarize invented anecdotes. Community experiences, when available, would be anecdotes rather than clinical evidence.');
+  const urls=[...new Set([...(web?.results.map(item=>item.url)??[]),...(options.referenceUrls??[])])].filter(isAllowedReferenceUrl).slice(0,2);
+  const pages=await Promise.all(urls.map(url=>fetchReferencePage(url,options)));
+  for(const [index,result] of pages.entries()){
+    if(!result.ok){limitations.push(`A trusted reference page could not be read (${result.error.code}).`);continue;}
+    const page=result.page,text=relevantExcerpt(page.text,query);searched.push(`Public patient-information page: ${new URL(urls[index]!).hostname}`);
+    const source:SourceCitation={id:citationId(page.url),title:page.title,url:page.url,publisher:page.publisherHost,snippet:text.slice(0,900),evidenceType:'clinical',retrievedAt:page.retrievedAt};
+    documents.push({source,text,publicationTypes:[],limitation:'Public reference page, not a personalized protocol. Extracted passages may be incomplete; no clinician review of this response.'});
+  }
+  const unique=[...new Map(documents.map(item=>[item.source.id,item])).values()];
+  return {sources:unique.map(item=>item.source),documents:unique,searched,limitations,status:literature.error?(unique.length?'partial':'unavailable'):'ok',query};
+}
+export const researchWeb=research;

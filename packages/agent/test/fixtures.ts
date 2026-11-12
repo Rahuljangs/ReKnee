@@ -7,6 +7,7 @@ export function makeSnapshot(): Snapshot {
     profile: { name: 'Demo Person', side: 'unspecified', surgeryDate: null, procedure: 'ACL reconstruction', graftType: null, restrictions: ['Follow your treating team’s protocol.'], demo: true },
     preferences: { language: 'en', responseStyle: 'brief', encouragement: 'gentle', followupsEnabled: true, timezone: 'Asia/Kolkata', quietStart: 22, quietEnd: 8 },
     concerns: [], observations: [], plans: [], logs: [], followups: [], notifications: [], memories: [], messages: [],
+    conversations:[],defaultConversationId:'00000000-0000-4000-8000-000000000001',reminders:[],checkins:[],progress:{timezone:'Asia/Kolkata',today:'2026-11-12',days:[],currentStreak:0,longestStreak:0,totalCompleted:0,activeDays:0},
     resources: [
       { id: 'acl-overview', title: 'ACL recovery overview', publisher: 'Example Clinic', url: 'https://example.org/acl', summary: 'General ACL recovery education and questions about graft rehabilitation.', topic: 'ACL recovery graft', type: 'article', reviewStatus: 'reference_only', publishedLabel: 'Reference' },
       { id: 'recovery-guide', title: 'Understanding rehabilitation', publisher: 'Example Hospital', url: 'https://example.org/recovery', summary: 'Discuss your individual knee recovery protocol with the treating team.', topic: 'ACL rehabilitation', type: 'guideline', reviewStatus: 'reference_only', publishedLabel: 'Reference' },
@@ -41,6 +42,17 @@ export function memoryStore(starting = makeSnapshot()) {
         const followup = state.followups.find(item => item.id === draft.entityId);
         if (followup) followup.status = 'cancelled';
       } else if (draft.type === 'preferences.update') Object.assign(state.preferences, draft.payload);
+      else if(draft.type==='reminder.create'){
+        entityId=randomUUID();state.reminders.push({...draft.payload,id:entityId,version:1,provenance:'user_defined',nextDueAt:null,createdAt:state.serverTime,updatedAt:state.serverTime});
+      }else if(draft.type==='reminder.update'){
+        const existing=state.reminders.find(item=>item.id===draft.entityId);if(existing)Object.assign(existing,draft.payload,{version:existing.version+1});entityId=existing?.id;
+      }else if(draft.type==='plan.revise'){
+        const existing=state.plans.find(item=>item.id===draft.entityId);if(existing)Object.assign(existing,draft.payload,{tasks:draft.payload.tasks.map(item=>({...item,id:item.id??randomUUID()})),version:existing.version+1});entityId=existing?.id;
+      }else if(draft.type==='message.bookmark'){
+        const message=state.messages.find(item=>item.id===draft.entityId);if(message)message.bookmarked=draft.payload.bookmarked;
+      }else if(draft.type==='checkin.log'){
+        entityId=randomUUID();state.checkins.push({...draft.payload,id:entityId,timezone:state.preferences.timezone,createdAt:state.serverTime,updatedAt:state.serverTime});
+      }
       state.revision++;
       return { snapshot: structuredClone(state), duplicate: false, entityId };
     },

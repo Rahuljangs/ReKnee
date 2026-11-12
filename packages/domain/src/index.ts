@@ -1,13 +1,14 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Pool, type PoolClient } from 'pg';
 import { commandSchema, chatRequestSchema } from '@reeknee/contracts';
-import type { ActivityLog, AppNotification, ChatRequest, ChatResponse, Command, CommandResult, Concern, Followup, MemoryFact, Message, Observation, Plan, Preferences, Profile, SessionResponse, Snapshot } from '@reeknee/contracts';
+import type { ActivityLog, AppNotification, ChatRequest, ChatResponse, Command, CommandResult, Concern, Followup, MemoryFact, Message, Observation, Plan, Preferences, Profile, SessionResponse, Snapshot,Conversation,Reminder,Checkin,CommunityChannel,CommunityCommand,CommunityFeed,CommunityThread,CommunityResult,CommunityExport,PendingCommunityItem } from '@reeknee/contracts';
 import { initialMigration } from './migration.ts';
 import { defaultPreferences, demoProfile, resources } from './seed.ts';
-
-export class DomainError extends Error {
-  constructor(public readonly status:number, public readonly code:string, message:string) { super(message); this.name='DomainError'; }
-}
+import {DomainError} from './errors.ts';
+import {buildProgress,localDate,nextReminderOccurrence} from './recurrence.ts';
+import {createCommunityService} from './community.ts';
+export {DomainError} from './errors.ts';
+export {nextReminderOccurrence,localTimeInstant,buildProgress} from './recurrence.ts';
 export type ChatTurnClaim = {status:'claimed';snapshot:Snapshot;leaseId:string}|{status:'completed';response:ChatResponse}|{status:'busy'};
 export interface FollowupProcessingResult { delivered:number;rescheduled:number;skipped:number }
 export interface Store {
@@ -25,6 +26,13 @@ export interface Store {
   finishChatTurn(userId:string,messageId:string,response:ChatResponse,leaseId?:string):Promise<void>;
   failChatTurn(userId:string,messageId:string,leaseId?:string):Promise<void>;
   processDueFollowups(now?:Date):Promise<FollowupProcessingResult>;
+  processDueReminders(now?:Date):Promise<FollowupProcessingResult>;
+  getCommunityFeed(userId:string,channelId?:CommunityChannel,limit?:number):Promise<CommunityFeed>;
+  getCommunityThread(userId:string,postId:string):Promise<CommunityThread>;
+  executeCommunity(userId:string,command:CommunityCommand):Promise<CommunityResult>;
+  exportCommunity(userId:string):Promise<CommunityExport>;
+  listPendingCommunity(limit?:number):Promise<PendingCommunityItem[]>;
+  moderateCommunity(targetType:'post'|'comment',targetId:string,decision:'approve'|'remove',reason:string):Promise<void>;
   close():Promise<void>;
 }
 type UserRow = {id:string;revision:number;profile:Profile;preferences:Preferences};
@@ -97,6 +105,10 @@ export function createStore(databaseUrl:string):Store {
     const followups=await list<Followup>(client,'rk_followups',userId);
     const notifications=await list<AppNotification>(client,'rk_notifications',userId);
     const messages=await list<Message>(client,'rk_messages',userId);
+    const conversations=await list<Conversation>(client,'rk_conversations',userId);
+    const reminders=await list<Reminder>(client,'rk_reminders',userId);
+    const checkins=await list<Checkin>(client,'rk_checkins',userId);
+    const defaultConversationId=conversations.find(item=>item.isDefault)!.id;
     const provenance=await client.query<{id:string;action:string;created_at:Date}>('SELECT id,action,created_at FROM rk_audit WHERE user_id=$1 AND action IN (\'profile.update\',\'preferences.update\',\'demo.seed\') ORDER BY created_at,id',[userId]);
     const sourcesFor=(action:string)=>provenance.rows.filter(row=>row.action===action||row.action==='demo.seed');
     const profileSources=sourcesFor('profile.update'); const preferenceSources=sourcesFor('preferences.update');
@@ -105,8 +117,24 @@ export function createStore(databaseUrl:string):Store {
       {key:'preferences',kind:'preference',text:`${user.preferences.language}; ${user.preferences.responseStyle}; ${user.preferences.encouragement} encouragement. Follow-ups ${user.preferences.followupsEnabled?'enabled':'disabled'}; ${user.preferences.timezone}; quiet hours ${user.preferences.quietStart}:00–${user.preferences.quietEnd}:00.`,sourceIds:preferenceSources.map(source=>source.id),updatedAt:preferenceSources.at(-1)?.created_at.toISOString()??nowIso()},
       ...concerns.map((concern):MemoryFact=>({key:`concern:${concern.id}`,kind:'concern',text:`User-reported ${concern.title} (${concern.side}, ${concern.bodyRegion}): ${concern.details}. Status: ${concern.status}; revision ${concern.version}. A resolved report is not clinical clearance.`,sourceIds:[concern.id,...(concern.sourceMessageId?[concern.sourceMessageId]:[]),...observations.filter(item=>item.concernId===concern.id).map(item=>item.id)],updatedAt:concern.updatedAt})),
       ...plans.map((plan):MemoryFact=>({key:`plan:${plan.id}`,kind:'plan',text:`${plan.title}; ${plan.kind}; ${plan.status}; revision ${plan.version}. Source: ${plan.sourceLabel}. Latest task reports: ${plan.tasks.map(task=>{const log=logs.filter(item=>item.planId===plan.id&&item.taskId===task.id).at(-1);return `${task.title}: ${log?(log.completed?'reported completed':'reported incomplete'):'not logged'}`;}).join('; ')}.`,sourceIds:[plan.id,...logs.filter(item=>item.planId===plan.id).map(item=>item.id)],updatedAt:logs.filter(item=>item.planId===plan.id).at(-1)?.createdAt??plan.createdAt})),
+      ...reminders.map((reminder):MemoryFact=>({key:`reminder:${reminder.id}`,kind:'reminder',text:`User-defined reminder: ${reminder.title}; ${reminder.detail}; ${reminder.enabled?'enabled':'disabled'} at ${reminder.localTimes.join(', ')} (${reminder.timezone}), weekdays ${reminder.weekdays.join(',')}. This records the user's intention, not a clinical recommendation.`,sourceIds:[reminder.id,...checkins.filter(item=>item.targetType==='reminder'&&item.targetId===reminder.id).map(item=>item.id)],updatedAt:reminder.updatedAt})),
     ];
-    return {revision:user.revision,serverTime:nowIso(),profile:user.profile,preferences:user.preferences,concerns,observations,plans,logs,followups,notifications,memories,messages,resources};
+    return {revision:user.revision,serverTime:nowIso(),profile:user.profile,preferences:user.preferences,concerns,observations,plans,logs,followups,notifications,memories,messages,resources,conversations,defaultConversationId,reminders,checkins,progress:buildProgress(checkins,user.preferences.timezone)};
+  }
+  async function defaultConversation(client:PoolClient,userId:string):Promise<Conversation>{
+    const result=await client.query<{data:Conversation}>('SELECT data FROM rk_conversations WHERE user_id=$1 AND is_default',[userId]);
+    if(result.rows[0])return result.rows[0].data;
+    const stamp=nowIso(),conversation:Conversation={id:randomUUID(),title:'Recovery chat',version:1,archived:false,bookmarked:false,isDefault:true,createdAt:stamp,updatedAt:stamp};
+    await client.query('INSERT INTO rk_conversations(user_id,id,is_default,version,data) VALUES($1,$2,true,1,$3)',[userId,conversation.id,json(conversation)]);return conversation;
+  }
+  async function saveCheckin(client:PoolClient,userId:string,input:Omit<Checkin,'id'|'createdAt'|'updatedAt'>):Promise<Checkin>{
+    const existing=(await client.query<{data:Checkin}>('SELECT data FROM rk_checkins WHERE user_id=$1 AND target_type=$2 AND target_id=$3 AND local_date=$4 AND slot=$5',[userId,input.targetType,input.targetId,input.localDate,input.slot??''])).rows[0]?.data;
+    const stamp=nowIso(),checkin:Checkin={...input,id:existing?.id??randomUUID(),createdAt:existing?.createdAt??stamp,updatedAt:stamp};
+    await client.query('INSERT INTO rk_checkins(user_id,id,target_type,target_id,local_date,slot,data) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(user_id,target_type,target_id,local_date,slot) DO UPDATE SET data=EXCLUDED.data',[userId,checkin.id,input.targetType,input.targetId,input.localDate,input.slot??'',json(checkin)]);return checkin;
+  }
+  async function validReminderLinks(client:PoolClient,userId:string,reminder:{planId?:string;taskId?:string}){
+    if(reminder.taskId&&!reminder.planId)throw new DomainError(422,'INVALID_TASK','A task-linked reminder also needs its plan.');
+    if(reminder.planId){const plan=await get<Plan>(client,'rk_plans',userId,reminder.planId);if(reminder.taskId&&!plan.tasks.some(task=>task.id===reminder.taskId))throw new DomainError(422,'INVALID_TASK','This task does not belong to the linked plan.');if(plan.kind==='clinician_routine')throw new DomainError(403,'CLINICIAN_REVIEW_REQUIRED','Unverified clinical routines cannot generate activity reminders.');}
   }
   async function saveFollowup(client:PoolClient,userId:string,item:Followup) {
     await client.query('UPDATE rk_followups SET status=$3,due_at=$4,data=$5 WHERE user_id=$1 AND id=$2',[userId,item.id,item.status,item.dueAt,json(item)]);
@@ -117,17 +145,25 @@ export function createStore(databaseUrl:string):Store {
   }
   async function insertMessage(client:PoolClient,userId:string,message:Message):Promise<boolean> {
     if(!uuidPattern.test(message.id)||!['user','assistant'].includes(message.role)||!message.content.trim()||message.content.length>24000||!Number.isFinite(Date.parse(message.createdAt))) throw new DomainError(422,'INVALID_MESSAGE','Message is invalid.');
+    const conversationId=message.conversationId??(await defaultConversation(client,userId)).id;
+    const conversation=await get<Conversation>(client,'rk_conversations',userId,conversationId);
+    message={...message,conversationId,bookmarked:message.bookmarked??false};
     const existing=await client.query<{data:Message}>('SELECT data FROM rk_messages WHERE user_id=$1 AND id=$2',[userId,message.id]);
     if(existing.rows[0]) {
       if(canonical(existing.rows[0].data)!==canonical(message)) throw new DomainError(409,'MESSAGE_CONFLICT','This message ID already has different content.');
       return false;
     }
-    await client.query('INSERT INTO rk_messages(user_id,id,role,data,created_at) VALUES($1,$2,$3,$4,$5)',[userId,message.id,message.role,json(message),message.createdAt]);
+    await client.query('INSERT INTO rk_messages(user_id,id,role,data,created_at,conversation_id) VALUES($1,$2,$3,$4,$5,$6)',[userId,message.id,message.role,json(message),message.createdAt,conversationId]);
+    const substantive=message.role==='user'&&!/^(?:hi|hello|hey|hiya|namaste|good (?:morning|evening|afternoon))[\s!.?]*$/i.test(message.content.trim());
+    const title=conversation.title==='New chat'&&substantive?Array.from(message.content.trim().split('\n')[0]!).slice(0,80).join(''):conversation.title;
+    const updated={...conversation,title,version:conversation.version+(title!==conversation.title?1:0),updatedAt:nowIso()};
+    await client.query('UPDATE rk_conversations SET version=$3,data=$4 WHERE user_id=$1 AND id=$2',[userId,conversationId,updated.version,json(updated)]);
     return true;
   }
 
   const store:Store={
     pool,
+    ...createCommunityService(pool,(userId,fn)=>transaction(userId,client=>fn(client))),
     async migrate() {
       const client=await pool.connect();
       try {await client.query('BEGIN');await client.query('SELECT pg_advisory_xact_lock(1784520231)');await client.query(initialMigration);await client.query('COMMIT');}
@@ -138,6 +174,7 @@ export function createStore(databaseUrl:string):Store {
         const userId=randomUUID(),token=randomBytes(32).toString('base64url');
         const expiresAt=new Date(Date.now()+30*24*60*60*1000).toISOString();
         await client.query('INSERT INTO rk_users(id,profile,preferences) VALUES($1,$2,$3)',[userId,json(demoProfile),json(defaultPreferences)]);
+        await defaultConversation(client,userId);
         await client.query('INSERT INTO rk_sessions(token_hash,user_id,expires_at) VALUES($1,$2,$3)',[hash(token),userId,expiresAt]);
         const plan:Plan={id:randomUUID(),title:'Get to know your recovery',kind:'learning',status:'active',version:1,sourceLabel:'Educational demo; resources are reference only, not a prescribed rehabilitation plan',tasks:[{id:randomUUID(),title:'Learn what an ACL does',detail:'Read the patient overview and save any questions for your own care team.',resourceId:'aaos-acl-patient-summary'},{id:randomUUID(),title:'Collect your own instructions',detail:'Have your surgeon or physiotherapist confirm your procedure, restrictions, and current rehabilitation plan.'},{id:randomUUID(),title:'Learn how progression is assessed',detail:'Use this clinical reference to prepare questions; it does not authorize exercise progression.',resourceId:'aspetar-aclr-guideline'}],createdAt:nowIso()};
         await client.query('INSERT INTO rk_plans(user_id,id,version,data) VALUES($1,$2,$3,$4)',[userId,plan.id,1,json(plan)]);
@@ -158,7 +195,10 @@ export function createStore(databaseUrl:string):Store {
       if(result.rows[0]) await transaction(result.rows[0].user_id,async client=>{await client.query('DELETE FROM rk_sessions WHERE token_hash=$1',[tokenHash]);});
     },
     async deleteAccount(userId) {
-      await transaction(userId,async client=>{await client.query('DELETE FROM rk_users WHERE id=$1',[userId]);});
+      await transaction(userId,async client=>{
+        await client.query(`DELETE FROM rk_community_reports r WHERE (r.target_type='post' AND r.target_id IN(SELECT p.id FROM rk_community_posts p JOIN rk_community_members m ON m.id=p.member_id WHERE m.user_id=$1)) OR (r.target_type='comment' AND r.target_id IN(SELECT c.id FROM rk_community_comments c JOIN rk_community_members m ON m.id=c.member_id WHERE m.user_id=$1 OR c.post_id IN(SELECT p.id FROM rk_community_posts p JOIN rk_community_members owner ON owner.id=p.member_id WHERE owner.user_id=$1)))`,[userId]);
+        await client.query('DELETE FROM rk_users WHERE id=$1',[userId]);
+      });
     },
     async getSnapshot(userId) {return transaction(userId,client=>snapshot(client,userId));},
     async execute(userId,input,origin='ui',leaseId) {
@@ -201,7 +241,7 @@ export function createStore(databaseUrl:string):Store {
           }
           case 'plan.create': {
             for(const task of command.payload.tasks) if(task.resourceId&&!resources.some(resource=>resource.id===task.resourceId)) throw new DomainError(422,'INVALID_RESOURCE','The referenced resource is not in the library.');
-            const plan:Plan={id:randomUUID(),...command.payload,tasks:command.payload.tasks.map(task=>({...task,id:randomUUID()})),version:1,status:command.payload.kind==='clinician_routine'?'pending_review':'active',createdAt:stamp};entityId=plan.id;
+            const plan:Plan={id:randomUUID(),...command.payload,provenance:command.payload.kind==='personal'?'user_defined':command.payload.kind==='learning'?'reference':'unverified_clinical',tasks:command.payload.tasks.map(task=>({...task,id:randomUUID()})),version:1,status:command.payload.kind==='clinician_routine'?'pending_review':'active',createdAt:stamp};entityId=plan.id;
             await client.query('INSERT INTO rk_plans(user_id,id,version,data) VALUES($1,$2,$3,$4)',[userId,plan.id,1,json(plan)]);
             await client.query('INSERT INTO rk_plan_revisions(user_id,plan_id,version,data) VALUES($1,$2,$3,$4)',[userId,plan.id,1,json(plan)]);break;
           }
@@ -238,7 +278,8 @@ export function createStore(databaseUrl:string):Store {
             if(plan.status!=='active') throw new DomainError(409,'PLAN_INACTIVE','Only active plan tasks can be logged.');
             const {expectedPlanVersion:_,...payload}=command.payload;
             const log:ActivityLog={id:randomUUID(),...payload,planVersion:plan.version,createdAt:stamp};entityId=log.id;
-            await client.query('INSERT INTO rk_activity_logs(user_id,id,plan_id,task_id,data) VALUES($1,$2,$3,$4,$5)',[userId,log.id,log.planId,log.taskId,json(log)]);break;
+            await client.query('INSERT INTO rk_activity_logs(user_id,id,plan_id,task_id,data) VALUES($1,$2,$3,$4,$5)',[userId,log.id,log.planId,log.taskId,json(log)]);
+            await saveCheckin(client,userId,{targetType:'task',targetId:log.taskId,localDate:localDate(new Date(),user!.preferences.timezone),timezone:user!.preferences.timezone,completed:log.completed,note:log.note});break;
           }
           case 'followup.schedule': {
             if(!user!.preferences.followupsEnabled) throw new DomainError(409,'FOLLOWUPS_DISABLED','Enable follow-ups before scheduling one.');
@@ -269,6 +310,38 @@ export function createStore(databaseUrl:string):Store {
             const notification=await get<AppNotification>(client,'rk_notifications',userId,command.entityId);entityId=notification.id;
             await client.query('UPDATE rk_notifications SET data=$3 WHERE user_id=$1 AND id=$2',[userId,notification.id,json({...notification,read:true})]);break;
           }
+          case 'reminder.create':case 'reminder.update':case 'reminder.toggle':{
+            const old=command.type==='reminder.create'?undefined:await get<Reminder>(client,'rk_reminders',userId,command.entityId);
+            if(old&&'expectedVersion' in command)versionMatches(old.version,command.expectedVersion);
+            const draft=command.type==='reminder.toggle'?{...old!,enabled:command.payload.enabled}:command.payload;
+            await validReminderLinks(client,userId,draft);
+            const reminder:Reminder={...draft,id:old?.id??randomUUID(),version:(old?.version??0)+1,localTimes:[...new Set(draft.localTimes)].sort(),weekdays:[...new Set(draft.weekdays)].sort(),provenance:'user_defined',nextDueAt:null,createdAt:old?.createdAt??stamp,updatedAt:stamp};
+            const occurrence=nextReminderOccurrence(reminder,new Date());reminder.nextDueAt=occurrence?.dueAt??null;entityId=reminder.id;
+            await client.query('INSERT INTO rk_reminders(user_id,id,version,next_due_at,next_occurrence_key,data) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(user_id,id) DO UPDATE SET version=EXCLUDED.version,next_due_at=EXCLUDED.next_due_at,next_occurrence_key=EXCLUDED.next_occurrence_key,data=EXCLUDED.data',[userId,reminder.id,reminder.version,reminder.nextDueAt,occurrence?.key??null,json(reminder)]);break;
+          }
+          case 'checkin.log':{
+            const payload=command.payload;
+            let checkinTimezone=user!.preferences.timezone;
+            if(payload.targetType==='plan'){const plan=await get<Plan>(client,'rk_plans',userId,payload.targetId);if(plan.kind==='clinician_routine')throw new DomainError(403,'CLINICIAN_REVIEW_REQUIRED','Unverified clinical routines cannot be logged as active care.');}
+            if(payload.targetType==='reminder'){const reminder=await get<Reminder>(client,'rk_reminders',userId,payload.targetId);checkinTimezone=reminder.timezone;if(payload.slot&&!reminder.localTimes.includes(payload.slot))throw new DomainError(422,'INVALID_SLOT','Choose a time configured for this reminder.');}
+            if(payload.localDate>localDate(new Date(),checkinTimezone))throw new DomainError(422,'FUTURE_CHECKIN','A future activity cannot be marked as completed.');
+            if(payload.targetType==='task'){
+              const plans=await list<Plan>(client,'rk_plans',userId);const plan=plans.find(item=>item.tasks.some(task=>task.id===payload.targetId));if(!plan)notFound('Task');if(plan.kind==='clinician_routine')throw new DomainError(403,'CLINICIAN_REVIEW_REQUIRED','Unverified clinical routines cannot be logged as active care.');
+              const log:ActivityLog={id:randomUUID(),planId:plan.id,planVersion:plan.version,taskId:payload.targetId,completed:payload.completed,note:payload.note,createdAt:stamp};await client.query('INSERT INTO rk_activity_logs(user_id,id,plan_id,task_id,data) VALUES($1,$2,$3,$4,$5)',[userId,log.id,plan.id,log.taskId,json(log)]);
+            }
+            entityId=(await saveCheckin(client,userId,{...payload,timezone:checkinTimezone})).id;break;
+          }
+          case 'conversation.create':{
+            const conversation:Conversation={id:randomUUID(),title:command.payload.title,version:1,archived:false,bookmarked:false,isDefault:false,createdAt:stamp,updatedAt:stamp};entityId=conversation.id;
+            await client.query('INSERT INTO rk_conversations(user_id,id,is_default,version,data) VALUES($1,$2,false,1,$3)',[userId,conversation.id,json(conversation)]);break;
+          }
+          case 'conversation.rename':case 'conversation.archive':case 'conversation.bookmark':{
+            const old=await get<Conversation>(client,'rk_conversations',userId,command.entityId);versionMatches(old.version,command.expectedVersion);const conversation={...old,...command.payload,version:old.version+1,updatedAt:stamp};entityId=old.id;
+            await client.query('UPDATE rk_conversations SET version=$3,data=$4 WHERE user_id=$1 AND id=$2',[userId,old.id,conversation.version,json(conversation)]);break;
+          }
+          case 'message.bookmark':{
+            const message=await get<Message>(client,'rk_messages',userId,command.entityId);entityId=message.id;await client.query('UPDATE rk_messages SET data=$3 WHERE user_id=$1 AND id=$2',[userId,message.id,json({...message,bookmarked:command.payload.bookmarked})]);break;
+          }
           default: {const unhandled:never=command;throw new DomainError(422,'UNKNOWN_COMMAND',`Unsupported command: ${String(unhandled)}`);}
         }
         await audit(client,userId,command.type,origin,entityId??null,{operationId:command.operationId,payload:command.payload,...('expectedVersion' in command?{expectedVersion:command.expectedVersion}:{})},command.sourceMessageId??null);
@@ -283,16 +356,20 @@ export function createStore(databaseUrl:string):Store {
     },
     async getChatTurn(userId,messageId) {
       if(!uuidPattern.test(messageId)) return null;
-      return transaction(userId,async client=>{const result=await client.query<ChatRow>('SELECT response,status FROM rk_chat_turns WHERE user_id=$1 AND message_id=$2',[userId,messageId]);return result.rows[0]?.status==='completed'?result.rows[0].response:null;});
+      return transaction(userId,async client=>{const result=await client.query<ChatRow>('SELECT response,status FROM rk_chat_turns WHERE user_id=$1 AND message_id=$2',[userId,messageId]);const response=result.rows[0]?.status==='completed'?result.rows[0].response:null;return response?{...response,message:await get<Message>(client,'rk_messages',userId,response.message.id),snapshot:await snapshot(client,userId)}:null;});
     },
     async beginChatTurn(userId,input) {
       const parsed=chatRequestSchema.safeParse(input);if(!parsed.success) throw new DomainError(422,'INVALID_MESSAGE','The chat request is invalid.');
-      const request=parsed.data,fingerprint=hash(canonical(request));
+      const request=parsed.data;
       return transaction(userId,async client=>{
+        const conversationId=request.conversationId??(await defaultConversation(client,userId)).id;
+        const conversation=await get<Conversation>(client,'rk_conversations',userId,conversationId);
+        const fingerprint=hash(canonical({...request,conversationId}));
         const found=await client.query<ChatRow>('SELECT * FROM rk_chat_turns WHERE user_id=$1 AND message_id=$2',[userId,request.messageId]);
         const existing=found.rows[0];
-        if(existing?.fingerprint!==undefined&&existing.fingerprint!==fingerprint) throw new DomainError(409,'MESSAGE_CONFLICT','This message ID was used for a different request.');
-        if(existing?.status==='completed'&&existing.response) return {status:'completed',response:{...existing.response,replayed:true}};
+        if(existing){const source=await get<Message>(client,'rk_messages',userId,request.messageId);if(source.content!==request.content||source.conversationId!==conversationId)throw new DomainError(409,'MESSAGE_CONFLICT','This message ID was used for a different request.');}
+        if(existing?.status==='completed'&&existing.response) return {status:'completed',response:{...existing.response,message:await get<Message>(client,'rk_messages',userId,existing.response.message.id),snapshot:await snapshot(client,userId),replayed:true}};
+        if(conversation.archived)throw new DomainError(409,'CONVERSATION_ARCHIVED','Unarchive this conversation or start a new chat.');
         if(existing?.status==='running'&&existing.lease_expires_at.getTime()>Date.now()) return {status:'busy'};
         const another=await client.query('SELECT 1 FROM rk_chat_turns WHERE user_id=$1 AND message_id<>$2 AND status=\'running\' AND lease_expires_at>$3 LIMIT 1',[userId,request.messageId,nowIso()]);
         if(another.rowCount) return {status:'busy'};
@@ -300,8 +377,8 @@ export function createStore(databaseUrl:string):Store {
         if(existing) await client.query('UPDATE rk_chat_turns SET status=\'running\',lease_id=$3,lease_expires_at=$4,updated_at=now() WHERE user_id=$1 AND message_id=$2',[userId,request.messageId,leaseId,expiresAt]);
         else {
           const prior=await client.query<{data:Message}>('SELECT data FROM rk_messages WHERE user_id=$1 AND id=$2',[userId,request.messageId]);
-          if(prior.rows[0]&&(prior.rows[0].data.role!=='user'||prior.rows[0].data.content!==request.content)) throw new DomainError(409,'MESSAGE_CONFLICT','This message ID was used for a different message.');
-          if(!prior.rows[0]) await insertMessage(client,userId,{id:request.messageId,role:'user',content:request.content,createdAt:nowIso()});
+          if(prior.rows[0]&&(prior.rows[0].data.role!=='user'||prior.rows[0].data.content!==request.content||prior.rows[0].data.conversationId!==conversationId)) throw new DomainError(409,'MESSAGE_CONFLICT','This message ID was used for a different message.');
+          if(!prior.rows[0]) await insertMessage(client,userId,{id:request.messageId,role:'user',content:request.content,createdAt:nowIso(),conversationId});
           await client.query('INSERT INTO rk_chat_turns(user_id,message_id,fingerprint,status,lease_id,lease_expires_at) VALUES($1,$2,$3,\'running\',$4,$5)',[userId,request.messageId,fingerprint,leaseId,expiresAt]);
           await bump(client,userId);await audit(client,userId,'chat.begin','chat',request.messageId,{},request.messageId);
         }
@@ -315,9 +392,11 @@ export function createStore(databaseUrl:string):Store {
         if(turn.status==='completed') return;
         if(!leaseId||turn.status!=='running'||turn.lease_id!==leaseId||turn.lease_expires_at.getTime()<=Date.now()) throw new DomainError(409,'CHAT_LEASE_LOST','This chat generation is no longer current.');
         if(response.message.role!=='assistant') throw new DomainError(422,'INVALID_MESSAGE','Chat completion requires an assistant message.');
-        await insertMessage(client,userId,response.message);await bump(client,userId);
+        const source=await get<Message>(client,'rk_messages',userId,messageId);
+        const message={...response.message,conversationId:source.conversationId,bookmarked:false};
+        await insertMessage(client,userId,message);await bump(client,userId);
         await audit(client,userId,'chat.finish','chat',response.message.id,{provider:response.provider},messageId);
-        const completed={...response,replayed:false,snapshot:await snapshot(client,userId)};
+        const completed={...response,message,replayed:false,snapshot:await snapshot(client,userId)};
         await client.query('UPDATE rk_chat_turns SET status=\'completed\',response=$3,updated_at=now() WHERE user_id=$1 AND message_id=$2',[userId,messageId,json(completed)]);
       });
     },
@@ -353,6 +432,40 @@ export function createStore(databaseUrl:string):Store {
           if(due.rowCount) await bump(client,candidate.user_id);return counts;
         });
         totals.delivered+=result.delivered;totals.rescheduled+=result.rescheduled;totals.skipped+=result.skipped;
+      }
+      return totals;
+    },
+    async processDueReminders(date=new Date()) {
+      if(!Number.isFinite(date.getTime()))throw new DomainError(422,'INVALID_TIME','Invalid processing time.');
+      const totals:FollowupProcessingResult={delivered:0,rescheduled:0,skipped:0};
+      const candidates=await pool.query<{user_id:string}>('SELECT DISTINCT user_id FROM rk_reminders WHERE next_due_at<=$1',[date.toISOString()]);
+      for(const {user_id:userId} of candidates.rows){
+        const counts=await transaction(userId,async(client,user)=>{
+          const result:FollowupProcessingResult={delivered:0,rescheduled:0,skipped:0};
+          const rows=await client.query<{data:Reminder;next_occurrence_key:string}>('SELECT data,next_occurrence_key FROM rk_reminders WHERE user_id=$1 AND next_due_at<=$2 ORDER BY next_due_at,id',[userId,date.toISOString()]);
+          for(const row of rows.rows){
+            const reminder=row.data,occurrenceKey=row.next_occurrence_key;
+            let skip=!reminder.enabled||date.getTime()-Date.parse(reminder.nextDueAt!)>86400000;
+            if(reminder.planId){const plan=await get<Plan>(client,'rk_plans',userId,reminder.planId);skip=skip||plan.status!=='active'||(!!reminder.taskId&&!plan.tasks.some(task=>task.id===reminder.taskId));}
+            const [dueDate,slot]=occurrenceKey.split('/');
+            const alreadyDone=await client.query(`SELECT 1 FROM rk_checkins WHERE user_id=$1 AND local_date=$2 AND (slot='' OR slot=$3) AND (data->>'completed')::boolean AND ((target_type='reminder' AND target_id=$4) OR (target_type='task' AND target_id=$5::uuid)) LIMIT 1`,[userId,dueDate,slot,reminder.id,reminder.taskId??null]);skip=skip||!!alreadyDone.rowCount;
+            if(!skip){
+              const allowed=nextAllowedTime(date,user!.preferences);
+              if(allowed.getTime()>date.getTime()){
+                reminder.nextDueAt=allowed.toISOString();await client.query('UPDATE rk_reminders SET next_due_at=$3,data=$4 WHERE user_id=$1 AND id=$2',[userId,reminder.id,reminder.nextDueAt,json(reminder)]);result.rescheduled++;continue;
+              }
+              const notificationId=randomUUID();
+              const inserted=await client.query('INSERT INTO rk_reminder_deliveries(user_id,reminder_id,reminder_version,occurrence_key,notification_id) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING notification_id',[userId,reminder.id,reminder.version,occurrenceKey,notificationId]);
+              if(inserted.rowCount){
+                const notification:AppNotification={id:notificationId,reminderId:reminder.id,kind:'reminder',title:reminder.title,body:reminder.detail||'Your personal reminder is ready. Record an update when it works for you.',read:false,createdAt:date.toISOString()};
+                await client.query('INSERT INTO rk_notifications(user_id,id,concern_id,data) VALUES($1,$2,NULL,$3)',[userId,notification.id,json(notification)]);result.delivered++;await audit(client,userId,'reminder.delivered','scheduler',reminder.id,{occurrenceKey,version:reminder.version,notificationId});
+              }else result.skipped++;
+            }else {result.skipped++;await audit(client,userId,'reminder.skipped','scheduler',reminder.id,{occurrenceKey,reason:'inactive_completed_or_stale'});}
+            const next=nextReminderOccurrence(reminder,date);reminder.nextDueAt=next?.dueAt??null;
+            await client.query('UPDATE rk_reminders SET next_due_at=$3,next_occurrence_key=$4,data=$5 WHERE user_id=$1 AND id=$2',[userId,reminder.id,reminder.nextDueAt,next?.key??null,json(reminder)]);
+          }
+          if(rows.rowCount)await bump(client,userId);return result;
+        });totals.delivered+=counts.delivered;totals.skipped+=counts.skipped;totals.rescheduled+=counts.rescheduled;
       }
       return totals;
     },

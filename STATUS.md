@@ -1,16 +1,15 @@
 # Current build
 
-Private synthetic-data preview on branch `codex/recovery-foundation`, deployed at [ReeKnee preview](https://reeknee.129-154-239-50.sslip.io). Read the local access code from `/Users/jangs/.config/reeknee/preview-access-code`.
+ReeKnee v0.2 is deployed and verified on branch `codex/recovery-foundation` at [ReeKnee preview](https://reeknee.129-154-239-50.sslip.io). Read the local access code from `/Users/jangs/.config/reeknee/preview-access-code`.
 
-- Shared contracts, PostgreSQL records, authenticated API, LangGraph/Hive agent and four-screen Expo app are implemented.
-- All 53 automated tests passed: 18 agent, 14 domain, 10 knowledge, 6 API and 5 mobile session tests. Package typechecks passed.
-- A live Hive test recorded a synthetic concern through tools and recalled a later UI correction.
-- Desktop browser checks, the 390-pixel mobile layout and Android/iOS JavaScript exports passed. Native binaries were not built; Xcode and the Android SDK are absent, and physical-device validation remains outstanding.
-- Follow-ups deliver in-app notifications after consent, quiet-hour and concern-state checks. Device push is not implemented.
-- The optional Brave search adapter is implemented and covered by mocked-network tests. No search key is configured; the app reports that live search is unavailable. Curated resources remain reference-only.
-- HTTPS deployment checks passed for access-code enforcement, authentication, account isolation, command deduplication and version conflicts. Restarting only ReeKnee's API and worker preserved the session, corrected concern and scheduled follow-up. Deployed DeepSeek read the corrected side, repeated message IDs replayed without another model call, and pg-boss delivered one in-app notification.
-- Existing `codeg`, `hive-gateway` and Caddy services remained active. One encrypted backup was copied off the VM and successfully restored into a disposable local database. Automated backup retention is not configured.
-- The session-boundary fix and complete web export are deployed. Final cloud browser QA passed for masked access, icons, logout/new-session isolation, desktop and 390-pixel layouts, with no new browser errors or warnings.
-- Use synthetic data only. Real patient use requires an applicable provider data-processing agreement and clinical readiness work, including review of content, urgent routing and rehabilitation authority.
+- Implemented streaming chat/status, source cards and suggestions; separate conversations with shared memory, history and bookmarks; flexible personal plans; recurring reminders; check-ins/calendar streaks; and community aliases, reporting, blocking and operator moderation.
+- The final full workspace typecheck and all 94 automated tests passed (26 agent, 29 domain, 14 knowledge, 12 API and 13 mobile). Interrupted attempts persist before transport and require manual retry after restoration; retries retain their conversation ID.
+- Local desktop and 390-pixel UI flows passed. Current web and Android/iOS JavaScript exports passed. Native binaries and physical-device behavior remain unverified; Xcode and the Android SDK are absent.
+- A live Hive research turn produced 147 deltas, first text at about 5.95 seconds and completion at 9.6 seconds, with three Europe PMC citations and no write for a conditional unsupported food claim. A second explicit personal-choice request produced 45 deltas and saved a user-defined 10 g habit with 08:00/20:00 reminders. This verifies the workflow, not medical efficacy.
+- Scholarly background references were found; broad Reddit anecdotes were not retrieved in that check. Optional Brave search remains unconfigured. Missing sources must be disclosed, and anecdotes are not clinical evidence.
+- Reminders deliver in-app only. The calendar displays the account timezone; streaks count completed check-in days, not adherence or rest-day credit. Read-aloud uses available OS voices and speaking-rate settings, with no guaranteed neural voice.
+- Cloud v0.2 checks passed: genuine SSE over HTTPS (109 deltas; first text 16.47 s, finish 17.50 s), four retrieved citations, replay, conversation/bookmark persistence, suggestions, routines, scheduled in-app reminder delivery, check-ins and export. The isolated test account was deleted; no community content was published by the smoke test.
+- All ten pre-upgrade messages were fingerprint-verified unchanged. HTML, JavaScript and font assets matched the export. Final cloud desktop/390-pixel checks had no new errors or warnings. Existing cloud services stayed active. Both pre-upgrade and migrated-schema encrypted backups restored successfully; the latter contains 26 public tables.
+- Use synthetic data only. Applicable provider data agreements and clinical readiness remain release gates. Community publication is explicit; the agent's community tool is read-only and requires a user request.
 
-See `README.md` for run commands, `docs/BUILD_STATUS.md` for verification and release gates, and `docs/OPERATIONS.md` for deployment and backup details. No secrets belong in this project.
+See `README.md`, `docs/BUILD_STATUS.md` and `docs/OPERATIONS.md` for run commands, verification, moderation and backup details. No secrets belong in this project.

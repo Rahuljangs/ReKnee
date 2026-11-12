@@ -28,7 +28,7 @@ export interface ProviderMessage { role: 'system' | 'user' | 'assistant' | 'tool
 export interface ToolDefinition { type: 'function'; function: { name: string; description: string; parameters: Record<string, unknown> } }
 export interface Usage { promptTokens: number; completionTokens: number; totalTokens: number }
 export interface Completion { content: string; toolCalls: ToolCall[]; usage?: Usage; reasoningContent?: string }
-export interface CompletionRequest { messages: ProviderMessage[]; tools: ToolDefinition[]; signal?: AbortSignal }
+export interface CompletionRequest { messages: ProviderMessage[]; tools: ToolDefinition[]; signal?: AbortSignal; onDelta?:(text:string)=>void }
 export interface Provider { complete(request: CompletionRequest): Promise<Completion> }
 export interface HiveOptions { apiKey: string; model?: string; reasoningEffort?: ReasoningEffort; baseUrl?: string; fetch?: typeof globalThis.fetch; timeoutMs?: number; maxOutputTokens?: number; stream?: boolean; maxRequestsPerSecond?: number; maxQueueWaitMs?: number }
 
@@ -84,12 +84,14 @@ function parseCompletion(raw: unknown): Completion {
 }
 
 /** Assemble SSE tool fragments before dispatching any application action. */
-export async function readHiveStream(body: ReadableStream<Uint8Array>): Promise<Completion> {
+export async function readHiveStream(body: ReadableStream<Uint8Array>, onDelta?:(text:string)=>void, signal?:AbortSignal): Promise<Completion> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = '', content = '', reasoningContent = '', bytes = 0, finished = false;
   let usage: Usage | undefined;
   const calls = new Map<number, ToolCall>();
+  const abort=()=>{void reader.cancel().catch(()=>undefined);};
+  signal?.addEventListener('abort',abort,{once:true});
   const consume = (event: string) => {
     const payload = event.split(/\r?\n/).filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n');
     if (!payload) return;
@@ -104,7 +106,7 @@ export async function readHiveStream(body: ReadableStream<Uint8Array>): Promise<
     if (choice.finish_reason === 'length') throw new AgentError('OUTPUT_TRUNCATED');
     const delta = object(choice.delta);
     if (!delta) return;
-    if (typeof delta.content === 'string') content += delta.content;
+    if (typeof delta.content === 'string') { content += delta.content; if(delta.content)onDelta?.(delta.content); }
     // Retain only for the provider's in-flight tool loop; never surface or materialize as a health fact.
     if (typeof delta.reasoning_content === 'string') reasoningContent += delta.reasoning_content;
     if (Array.isArray(delta.tool_calls)) for (const rawCall of delta.tool_calls) {
@@ -122,6 +124,7 @@ export async function readHiveStream(body: ReadableStream<Uint8Array>): Promise<
   };
   try {
     while (!finished) {
+      if(signal?.aborted)throw new AgentError('ABORTED');
       const chunk = await reader.read();
       if (chunk.done) break;
       bytes += chunk.value.byteLength;
@@ -142,6 +145,7 @@ export async function readHiveStream(body: ReadableStream<Uint8Array>): Promise<
     if (!content.trim() && !toolCalls.length) throw new AgentError('INVALID_PROVIDER_RESPONSE');
     return { content, toolCalls, usage, reasoningContent: reasoningContent || undefined };
   } finally {
+    signal?.removeEventListener('abort',abort);
     await reader.cancel().catch(() => undefined);
     reader.releaseLock();
   }
@@ -188,13 +192,16 @@ export function createHiveProvider(options: HiveOptions): Provider {
         }
         if (response.headers.get('content-type')?.includes('text/event-stream')) {
           if (!response.body) throw new AgentError('INVALID_PROVIDER_RESPONSE');
-          return await readHiveStream(response.body);
+          return await readHiveStream(response.body,request.onDelta,controller.signal);
         }
         const raw = await response.text();
         if (raw.length > MAX_RESPONSE_BYTES) throw new AgentError('INVALID_PROVIDER_RESPONSE');
         let data: unknown;
         try { data = JSON.parse(raw); } catch { throw new AgentError('INVALID_PROVIDER_RESPONSE'); }
-        return parseCompletion(data);
+        const completion=parseCompletion(data);
+        // A non-stream provider returns one completed fragment; never fake token timing.
+        if(completion.content)request.onDelta?.(completion.content);
+        return completion;
       } catch (error) {
         if (request.signal?.aborted) throw new AgentError('ABORTED');
         if (timedOut) throw new AgentError('PROVIDER_TIMEOUT');

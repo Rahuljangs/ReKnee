@@ -2,7 +2,7 @@
 
 A phone-first ACL recovery companion. This build is a **private synthetic-data preview**, not a clinical product or a replacement for a prescribed recovery plan.
 
-The Expo app targets Android, iOS and a browser preview. A small TypeScript backend owns authenticated records, context, agent tools and durable follow-ups. Hive hosts model inference. No provider key belongs in the phone application.
+The Expo app targets Android, iOS and a browser preview. A TypeScript backend owns authenticated records, shared memory, agent tools and durable reminders. Hive hosts model inference. No provider key belongs in the phone application. The v0.2 private preview is deployed, with local and cloud verification complete.
 
 ## Run locally
 
@@ -14,7 +14,7 @@ pnpm db:up
 pnpm dev:api
 # In a second terminal:
 pnpm dev:mobile
-# Optional durable follow-up worker, in a third terminal:
+# Optional durable reminder worker, in a third terminal:
 pnpm --filter @reeknee/api worker
 ```
 
@@ -24,20 +24,20 @@ The API defaults to `http://127.0.0.1:3100`. The web development app runs on por
 
 ## AI modes
 
-`AI_PROVIDER=demo` is the default. It runs a deterministic preview of the recovery flows and is labeled as such. It is useful for offline verification and is not presented as a live model.
+`AI_PROVIDER=demo` is the default. It runs a deterministic preview of recovery flows and is labeled as such; it is not presented as a live model.
 
 To use the existing Hive account, copy `.env.example` to the ignored `.env`, set `AI_PROVIDER=hive`, and set `HIVE_API_KEY_FILE` to the private credential file. The server reads that file; the value is never bundled into the app. Supported primary model: `deepseek-ai/deepseek-v4.1-flash-1017`. GLM requires a supported non-`none` reasoning setting and its own evaluation before use.
 
-Before sending real patient data, verify the account agreement, end-user product use, personal-data permission, retention, training use and human-review terms. Clinical content/review and native device validation are separate release gates.
+Before sending real patient data, verify the account agreement, end-user product use, personal-data permission, retention, training use and human-review terms. Clinical review and native device validation are separate release gates.
 
 ## Structure
 
-- `apps/mobile`: four destinations, chat, concerns, learning plans, memory and preferences, encrypted native cache, retry queue and editable dictation.
-- `apps/api`: authenticated API, isolated preview sessions, bounded chat execution and PostgreSQL-backed worker.
+- `apps/mobile`: streaming chat, history/bookmarks, personal plans, reminders, progress calendar, community, memory/preferences, encrypted native cache, retry queue and editable dictation.
+- `apps/api`: authenticated API, SSE transport, isolated preview sessions, community endpoints, bounded agent execution and PostgreSQL-backed worker.
 - `packages/contracts`: shared schemas and typed commands.
-- `packages/domain`: canonical records, provenance, immutable plan revisions, idempotency, leases, audit and follow-up state.
-- `packages/agent`: LangGraph runtime, Hive adapter, context assembly, permission-limited tools and deterministic demo mode.
-- `packages/knowledge`: optional Brave source discovery and bounded fetching from approved publisher hosts. A missing provider key is reported explicitly; discovered content remains untrusted and reference-only.
+- `packages/domain`: canonical records, source provenance, plan revisions, conversations, recurring reminders, check-ins, calendar progress, community privacy/moderation, idempotency, leases and audit.
+- `packages/agent`: LangGraph runtime, Hive adapter, context assembly, bounded tools and deterministic demo mode.
+- `packages/knowledge`: Europe PMC scholarly discovery, bounded public-reference fetching and optional Brave search. Missing sources are disclosed; discovered content remains untrusted and reference-only.
 
 ## Verification
 
@@ -47,22 +47,26 @@ pnpm test
 pnpm build:web
 ```
 
-Domain database tests use a uniquely named disposable schema; API tests create and delete their own synthetic sessions. The test suite checks account isolation, concurrent edits, duplicate requests, plan revision history, chat lease fencing and follow-up cancellation. All 53 automated tests and package typechecks passed. See `docs/BUILD_STATUS.md` for what was actually verified and what remains.
+The final full workspace typecheck and all 94 automated tests passed. Domain tests use a disposable schema; API tests create and remove their own synthetic sessions. Current web and Android/iOS JavaScript exports passed. Native binaries and physical-device behavior remain unverified. See `docs/BUILD_STATUS.md` for the exact scope.
 
 ## Important behavior
 
-- UI and AI use the same validated command service.
+- UI and AI use the same validated command service. New conversations retain shared recovery memory while keeping separate message histories. Conversations and replies can be bookmarked.
+- A response is durable after completion is saved. Chat attempts persist an attempted marker before opening transport; interrupted attempts restored after a crash require an explicit retry, using the same message and conversation IDs.
 - A resolved concern means the user reports resolution, not verified healing.
-- Learning plans can activate directly. Patient-entered clinical routines remain pending review and cannot be activated by a patient or agent command.
+- Learning and user-defined personal plans can activate directly. Exercise, nutrition, supplement and general tracking records describe user choices, not certified medical benefit. Explicit clinician-routine records remain pending review.
 - Activity logs reference a plan revision. Material task edits get new task IDs so old completion cannot silently carry over.
-- Follow-ups are opt-in, respect local quiet hours, and recheck the current concern before delivery. This preview delivers them in the app; APNs/FCM push is a separate integration.
-- Dictation fills an editable draft. It never sends automatically, and device/browser recognition may use the platform vendor's servers unless on-device recognition is available and selected.
-- Browser preview data is synthetic and stored for the browser session. Native sensitive caching requires SQLCipher and fails closed if encryption is unavailable.
+- Independent or plan-linked reminders support local times, weekdays and timezones. Explicitly enabling a personal reminder is consent for that routine; the separate concern preference governs concern check-ins. Both respect quiet hours. Delivery is in-app only; APNs/FCM push is not implemented.
+- The calendar displays contributions in the account timezone and counts logged entries and consecutive calendar days with completed check-ins. It does not measure adherence or automatically credit rest days.
+- Research distinguishes scholarly, clinical, general and community sources. Related papers are not proof of a specific food or graft-healing claim. A request conditioned on evidence does not authorize a habit when the claim remains unsupported; a later explicit personal choice can be tracked without endorsing it.
+- Community requires a separate public alias and consent. Only explicitly submitted posts/comments are shared. Reports hide content pending operator review. The agent can read community content on explicit request and cannot automatically post or share health records.
+- Dictation fills an editable draft and never sends automatically. Recognition may use the device/browser vendor's servers unless on-device recognition is available and selected. Read-aloud uses available OS voices and a selectable speaking rate; no particular neural voice is guaranteed.
+- Browser preview data is synthetic and session-scoped. Native sensitive caching requires SQLCipher and fails closed if encryption is unavailable.
 
 ## Deployment
 
-The private synthetic-data preview is live at [ReeKnee preview](https://reeknee.129-154-239-50.sslip.io). Read the access code from `/Users/jangs/.config/reeknee/preview-access-code`; its value is not stored in this repository.
+The existing private preview is live at [ReeKnee preview](https://reeknee.129-154-239-50.sslip.io). Read the access code from `/Users/jangs/.config/reeknee/preview-access-code`; its value is not stored in this repository. The v0.2 release is deployed and verified.
 
-It runs on the existing Oracle ARM VM, with a dedicated unprivileged service account, private PostgreSQL, separate API and worker services, and its own Caddy route. Staged source is under `/srv/codeg/projects/reeknee`; runtime releases are under `/opt/reeknee/releases`, with `/opt/reeknee/current` selecting the active release. Runtime credentials are outside both source trees in `/etc/reeknee`.
+The preview uses the existing Oracle ARM VM, a dedicated unprivileged service account, private PostgreSQL, separate API/worker services and its own Caddy route. Source staging is `/srv/codeg/projects/reeknee`; runtime releases are under `/opt/reeknee/releases`, selected through `/opt/reeknee/current`. Credentials are outside both source trees in `/etc/reeknee`.
 
-Remote authentication, isolation, restart persistence, live model recall and in-app follow-up delivery checks passed. Existing `codeg`, `hive-gateway` and Caddy services remained active. One encrypted off-VM backup was restored successfully; automated retention is still outstanding. The session-boundary correction and final web deployment passed cloud browser checks, including logout/new-session isolation and icons. See `docs/OPERATIONS.md` for service and backup details and `docs/BUILD_STATUS.md` for the exact verification scope.
+The v0.2 release passed live HTTPS streaming/research, reply replay, conversation/bookmark, reminder delivery, progress, export and browser checks. All ten pre-upgrade messages were verified unchanged, while `codeg`, `hive-gateway` and Caddy remained active. Encrypted backups before and after migration were restored successfully. See `docs/OPERATIONS.md` and `docs/BUILD_STATUS.md` for evidence and release gates.

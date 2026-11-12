@@ -1,33 +1,57 @@
 # Private preview operations
 
-The synthetic-data preview is available at [ReeKnee](https://reeknee.129-154-239-50.sslip.io). The local access-code file is `/Users/jangs/.config/reeknee/preview-access-code`. Do not copy its contents into source, logs, screenshots or documentation.
+The existing preview is at [ReeKnee](https://reeknee.129-154-239-50.sslip.io). v0.2 is deployed; local tests, exports and live cloud checks passed. Preserve the URL and private access code. The local code file is `/Users/jangs/.config/reeknee/preview-access-code`; do not copy its contents into source, logs, screenshots or documentation.
 
 ## Services and paths
 
-- `reeknee-api.service` serves the API and exported web app on loopback port 3100. `reeknee-worker.service` runs durable follow-ups through pg-boss. Both run as the unprivileged `reeknee` user and use private PostgreSQL.
-- Source staging: `/srv/codeg/projects/reeknee`. Runtime releases: `/opt/reeknee/releases`. Active release link: `/opt/reeknee/current`. Service-writable application directory: `/var/lib/reeknee`.
-- Runtime configuration: `/etc/reeknee/preview.env`. Hive credential file: `/etc/reeknee/hive-key`. These files are outside the coding workspace and runtime release trees; service templates load the environment file without exposing it to the browser.
-- Caddy fragment: `/etc/caddy/reeknee.caddy`, imported by the existing Caddy configuration. It proxies the preview hostname to `127.0.0.1:3100`.
-- Service templates and deployment bootstrap are in `infrastructure/`. The existing Node runtime is `/opt/codeg-hive/node-v22.23.4-linux-arm64/bin`; deployment must preserve the unrelated `codeg`, `hive-gateway` and Caddy services.
+- `reeknee-api.service` serves the API and exported web app on loopback port 3100. `reeknee-worker.service` runs durable concern/personal reminder processing through pg-boss. Both run as the unprivileged `reeknee` user and use private PostgreSQL. v0.2 serves SSE chat and community routes; remote verification passed.
+- Source staging: `/srv/codeg/projects/reeknee`. Runtime releases: `/opt/reeknee/releases`. Active release link: `/opt/reeknee/current`. Service-writable directory: `/var/lib/reeknee`.
+- Runtime configuration: `/etc/reeknee/preview.env`. Hive key file: `/etc/reeknee/hive-key`. These remain outside source and release trees.
+- Caddy fragment: `/etc/caddy/reeknee.caddy`, imported by the existing configuration and proxying to `127.0.0.1:3100`.
+- Templates/bootstrap are in `infrastructure/`. The existing Node runtime is `/opt/codeg-hive/node-v22.23.4-linux-arm64/bin`. Preserve the unrelated `codeg`, `hive-gateway` and Caddy services.
 
-Operational changes should target ReeKnee's API and worker explicitly. Restart persistence was verified by restarting only those two services; sessions, corrected concerns and scheduled follow-ups survived. The existing services remained active.
+Restart only ReeKnee's API/worker when required. The previous release passed restart-persistence checks for sessions, concerns and follow-ups. v0.2 migrations add tables and backfill conversations/history; local migration tests passed, and remote preservation must be checked after deployment.
 
-At verification, the API used about 107 MB and the worker 79 MB, approximately 178 MiB combined. The VM had 6,157 MiB available RAM and 34 GiB remaining disk space. These figures are a point-in-time observation, not a capacity or load guarantee.
+The previous release used about 107 MB API and 79 MB worker, approximately 178 MiB combined, with 6,157 MiB available RAM and 34 GiB remaining disk. These historical observations are not v0.2 capacity guarantees.
 
-## Credential boundary
+## Credential and data boundary
 
-Only the server uses the Hive credential. Provider keys, database credentials and preview codes must not enter `EXPO_PUBLIC_*` variables, mobile bundles, source control or ordinary logs. The Brave adapter has no configured search key and reports that state explicitly. Real patient data remains out of scope pending applicable provider agreements and clinical readiness review.
+Only the server uses the Hive key. Provider keys, database credentials and preview codes must not enter `EXPO_PUBLIC_*` variables, mobile bundles, source control or ordinary logs. Brave has no configured key; Europe PMC and bounded public-reference discovery can still run. Send general research topics, not personal records or transcripts. Real patient data remains out of scope pending applicable agreements and clinical readiness.
 
-## Verified backup and restore
+Community aliases are separate from recovery profiles. The agent can read community content only on explicit request and cannot publish it. Only user-submitted posts/comments are shared; private chats, plans and concerns are not automatically added.
 
-One off-VM backup is stored at `/Users/jangs/.config/reeknee/backups/20261112T172836Z.pgdump.aesgcm`. It uses AES-256-GCM encryption. Its separate local encryption-key file is `/Users/jangs/.config/reeknee/backup-encryption-key`; keep that key private and available for recovery. An encrypted backup cannot be recovered without its key.
+## Verified pre-migration backup
 
-The backup was decrypted and restored into a disposable local PostgreSQL database. Verification found 14 public-schema tables, after which the temporary database was removed. This proves one successful backup/restore exercise. Automated backup scheduling, retention, monitored failures and recurring restore drills are not configured or claimed.
+The latest verified pre-upgrade off-VM backup is `/Users/jangs/.config/reeknee/backups/20261112T182058-b23a2d5f.pgdump.aesgcm`, encrypted with AES-256-GCM. Its separate local key file is `/Users/jangs/.config/reeknee/backup-encryption-key`. Keep the key private and available for recovery; the encrypted backup cannot be recovered without it.
 
-The reusable helper is `infrastructure/backup-preview.py`. Its default operation creates an encrypted backup and runs a disposable restore check. `--restore-check <encrypted-backup-file>` checks an existing backup. It must not restore over the live preview database. Consult the helper's arguments and local credential setup before running it.
+A disposable local restore verified 14 public tables from the old schema before v0.2 migration. This is a pre-upgrade recovery point, not a restore test of the new conversations/reminders/community schema. Automated scheduling, retention, monitored failures and recurring restore drills are not configured or claimed.
+
+`infrastructure/backup-preview.py` creates an encrypted backup and disposable restore check by default. `--restore-check <encrypted-backup-file>` checks an existing backup. Never restore over the live preview database as a verification step. Consult the helper's arguments and credential setup before running it.
+
+## Community moderation
+
+Reports immediately hide the target post/comment pending review. Users can change only their own content and can block other members. The operator CLI is `apps/api/scripts/moderate-community.ts`; it requires `DATABASE_URL` explicitly set for the intended environment and does not choose a default database.
+
+Run with `pnpm exec tsx` and one of these argument forms:
+
+```text
+apps/api/scripts/moderate-community.ts list
+apps/api/scripts/moderate-community.ts approve post <id> <reason>
+apps/api/scripts/moderate-community.ts remove comment <id> <reason>
+```
+
+Both decisions accept `post` or `comment` and record a private audit. There is no HTTP administrator route or agent moderation tool. Pending items/report reasons are sensitive operator output and must not be published. A working CLI does not imply a staffed moderation service.
 
 ## Packaging and current verification
 
-Run `pnpm build:web`, then `python3 infrastructure/package-preview.py /private/tmp/reeknee-preview-release.tar.gz`. The packager preserves the entire Expo export, including nested font assets, excludes dependency directories outside the export, and scans for the configured private credentials. The bootstrap must receive only this source archive, with credentials staged separately.
+Run `pnpm build:web`, then `python3 infrastructure/package-preview.py /private/tmp/reeknee-preview-release.tar.gz`. The packager preserves the complete Expo export, including nested font assets, excludes external dependency directories and scans for configured private credentials. Stage credentials separately from the archive.
 
-The session-boundary correction, final web deployment and final browser QA passed. Public HTML, JavaScript and fonts matched the export. Logout/new-session isolation, masked code entry, icons and desktop/phone layouts were verified. Native binaries and physical-device testing remain outstanding. Device push delivery is not implemented; the verified follow-up channel is an in-app notification. See `BUILD_STATUS.md` for the complete release gates.
+The final full workspace typecheck and all 94 automated tests passed, including interrupted-chat recovery, history migration and cross-timezone check-ins. Current web and Android/iOS JavaScript exports passed; the web bundle is `index-c75951373062ebd196488ac17cb84c3b.js`. Local desktop/390-pixel flows and live Hive research/personal-reminder turns passed. v0.2 cloud deployment, migration preservation, asset equality, live streaming/research, scheduled reminders and final remote UI QA passed. All ten pre-upgrade messages retained their original content, roles and timestamps.
+
+Delivery remains in-app only. The calendar displays contributions in the account timezone; streaks count logged completion days, not adherence or automatic rest-day credit. Reminder check-ins retain their original local date and configured timezone; cross-zone display projection does not rewrite those records. Voice playback uses available OS voices/rate settings, with no guaranteed neural voice. Native binaries, physical-device behavior, clinical readiness and provider data agreements remain outstanding. See `BUILD_STATUS.md` for the full record.
+
+## Current recovery point
+
+The post-migration backup is `/Users/jangs/.config/reeknee/backups/20261112T184119-01df5b47.pgdump.aesgcm`. It restored successfully with 26 public tables using the same separate encryption key described above. Both the pre-upgrade and new recovery points remain private on this Mac. Backups are manual; automatic scheduling and retention are not configured.
+
+`infrastructure/smoke-preview.py` creates and deletes one isolated synthetic account, makes one live AI research call, checks streaming/replay and schedules one private in-app reminder. It publishes no community content. Run it deliberately because it consumes the configured AI provider quota. The deployed API and worker together used about 181 MiB at the final check; this is not a concurrency guarantee.

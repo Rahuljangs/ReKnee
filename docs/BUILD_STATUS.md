@@ -1,41 +1,56 @@
 # Build verification
 
-This file records completed checks, not intended product claims. The initial release is a synthetic-data preview.
+This file separates completed checks from pending work. ReeKnee v0.2 remains a private synthetic-data preview.
 
-## Implemented
+## Implemented in v0.2
 
-- Shared contracts and an authenticated API backed by PostgreSQL. Sessions store token hashes; records are scoped to the account. Account export, session revocation and scoped account deletion are available.
-- Persistent concerns, source-linked observations, memory projections, immutable plan revisions and activity history. Commands use operation deduplication and version checks; replaying an old command returns current state. Chat leases fence stale tool writes and concurrent turns.
-- LangGraph orchestration with deterministic demo mode and a live Hive adapter. Bounded tools read and update the same records used by the UI. Learning checklists can activate; clinician routines remain pending review.
-- A four-screen Expo application with chat, concerns, plans, resources, memory and preferences. Offline corrections use a retry queue. Native encrypted-cache and editable-dictation integrations are implemented, with device validation still outstanding.
-- Opt-in follow-ups with timezone and quiet-hour handling, revision checks and cancellation when the associated concern changes. Delivery currently creates in-app notifications. Device push is not implemented, and a missing reply never resolves a concern.
-- A curated reference catalogue and optional Brave source-discovery adapter. The adapter restricts publisher hosts, checks redirects and bounds response size and time. External content remains untrusted and reference-only. No Brave key is configured, so live web search returns an explicit unconfigured result; it does not fabricate results.
+- Authenticated PostgreSQL records, hashed sessions, scoped export/deletion, operation deduplication, version checks and source-linked memory. Additive migrations create default conversations for legacy messages and preserve existing recovery records.
+- LangGraph/Hive orchestration with bounded tools, SSE status/text events, source citations and suggestions. Chat leases fence stale writes and concurrent turns. Separate conversations share recovery memory; history, automatic titles and bookmarks are available.
+- Learning plans and flexible user-defined exercise, nutrition, supplement and general plans. Explicit clinician-routine records retain their review restriction. Immutable revisions and task identities preserve history.
+- Independent or plan/task-linked reminders with local times, weekdays, timezone, enable/disable controls and occurrence deduplication. Personal-reminder consent is separate from concern follow-up consent. Quiet hours apply; delivery is in-app only.
+- Daily check-ins, contribution calendar and calendar-day streaks. Counts represent logged entries, not all scheduled work or measured adherence. Rest days receive no automatic credit. Silence never resolves concerns or logs completion.
+- Live Europe PMC discovery, bounded public-reference fetching and optional Brave search. Sources retain provenance and untrusted/reference status. Scholarly background is not automatically evidence for a specific treatment or food claim; unavailable sources and missing anecdotes are disclosed.
+- Community channels, separate alias/rules opt-in, posts, comments, reactions, owner controls, reporting and blocking. Only explicit submissions are shared. Reports hide content pending operator review. The agent can read peer content on explicit request but cannot post. Moderation has an operator CLI/private audit and no HTTP administration route.
+- Mobile/browser flows, durable retry queue, session-scoped caches, editable dictation and selectable OS voice/rate settings. Native encryption/speech integrations exist but are not device-validated. No neural voice is guaranteed.
 
-## Completed verification
+## Completed local verification
 
-- All 53 automated tests passed: 18 agent, 14 domain, 10 knowledge, 6 API and 5 mobile session tests. Package typechecks passed.
-- Domain integration tests exercised real PostgreSQL persistence, concurrent deduplication, version conflicts, account isolation, source validation, plan history, follow-up cancellation and quiet hours, chat lease fencing, restart persistence and account deletion. Tests use an isolated disposable schema.
-- Knowledge tests use mocked network responses, covering missing configuration, invalid responses, host and redirect restrictions, oversized bodies, timeouts and secret-safe errors. These tests do not establish live Brave-provider connectivity.
-- A live Hive test created a synthetic concern through application tools, then recognized a later side correction made through the UI.
-- Browser interaction and layout checks passed on desktop and at a 390-pixel mobile viewport.
-- Android and iOS JavaScript exports passed. Native binaries have not been built, and physical-device behavior has not been verified. This Mac has neither Xcode nor the Android SDK installed.
-- The private HTTPS preview is deployed at [ReeKnee preview](https://reeknee.129-154-239-50.sslip.io). Its health endpoint reported the Hive provider. Missing or incorrect preview codes returned 403; unauthenticated protected requests returned 401. Remote checks passed for account isolation, duplicate commands and stale-version rejection with 409.
-- Restarting only `reeknee-api` and `reeknee-worker` preserved the session, corrected concern and scheduled follow-up. Deployed DeepSeek read the corrected left side; a repeated message ID replayed its response without another model call. The pg-boss worker delivered one in-app notification.
-- Existing `codeg`, `hive-gateway` and Caddy services remained active. At the measured point, the API used about 107 MB and the worker 79 MB, together approximately 178 MiB; available VM memory was 6,157 MiB with 34 GiB disk space remaining. These are observations, not load-test results.
-- One AES-256-GCM encrypted backup was copied off the VM and successfully restored into a disposable local database, where 14 public-schema tables were verified. That test database was then removed. This verifies one backup/restore exercise, not automated retention or an ongoing recovery guarantee. File and key locations are in `OPERATIONS.md`.
+- The final full-workspace typecheck and all 94 automated tests passed: 26 agent, 29 domain, 14 knowledge, 12 API and 13 mobile.
+- PostgreSQL tests cover isolation, concurrent deduplication, stale versions, plan history, source validation, chat leases, restart persistence, deletion, conversation migration, bookmarks and titles. Tests use a disposable local schema.
+- Recurrence tests cover twice-daily slots, rest-day scheduling, spring DST gaps, autumn folds, quiet hours and concurrent delivery. Check-in tests cover date/slot idempotence, corrections, future-date rejection, reminder-specific timezone validation and account-timezone calendar projection. Current-day cross-zone entries use their first logging instant; intentionally backdated entries use their source-local slot or noon. Corrections retain the original contribution day. Legacy activity backfill preserves local dates, latest corrections and existing newer check-ins; automatic titles preserve emoji codepoints.
+- Community tests cover explicit membership, private-profile separation, ownership, reactions/comments, blocking, report hiding, deletion and operator approval/removal audit. Test posts were confined to isolated local data.
+- Knowledge/API tests cover source handling, unavailable providers, redirects, bounded reads, invalid responses, secret-safe errors and true SSE behavior. No live Brave connectivity is claimed.
+- The final interrupted-chat fix persists an attempted marker before transport, restores interrupted attempts as explicit retries, binds a concrete conversation ID and preserves retry controls after the user message appears in server history. SSE disconnect handling releases claims without starting a model run when the client leaves during claim acquisition.
+- Local UI flows passed on desktop and at a 390-pixel viewport. Current web and Android/iOS JavaScript exports passed. The final local web bundle is `index-c75951373062ebd196488ac17cb84c3b.js`; cloud HTML, JavaScript and icon-font bytes matched this export.
 
-## Final preview verification
+## Live Hive checks for v0.2
 
-- The session-boundary correction and complete web export were redeployed. Public HTML, JavaScript and the icon font matched the local export byte-for-byte.
-- Final cloud browser checks verified masked access-code entry, icons, logout and new-session isolation, desktop layout and a 390-pixel phone layout. No new browser errors or warnings appeared. The final source also exported successfully for Android and iOS.
-- Five regression tests cover stale session responses, serialized cache writes and cache ownership; the API test suite also covers Expo fonts under nested package asset paths.
+- A synthetic conditional food/ligament research request produced 147 streamed deltas. First text arrived at about 5.95 seconds and completion at 9.6 seconds, with three Europe PMC citations. No plan/reminder was created when the specific claim remained unsupported.
+- A second request explicitly choosing a personal 10 g food habit, independent of a healing claim, produced 45 deltas and saved a personal plan/reminder at 08:00 and 20:00.
+- These checks demonstrate source-aware responses, streaming and requested writes. The papers were background references, not proof that the food improves ligament or graft healing. Broad Reddit anecdotes were not retrieved; no successful Reddit research is claimed.
 
-## Release gates requiring additional evidence
+## Previously verified cloud baseline
 
-- Native Android/iOS builds and physical-device testing, including encrypted cache, offline corrections, permissions and dictation. JavaScript export is not native runtime validation.
-- Clinical review of educational content, urgent routing and rehabilitation authority. Seeded sources are reference material, not clinician-approved prescriptions.
-- Applicable Hive/Deploy data-processing agreement before real patient data.
-- Real identity/onboarding and clinician review workflow beyond isolated demo sessions.
-- Device push implementation, delivery credentials and operational monitoring.
-- Brave provider configuration and live-provider verification. Full knowledge ingestion, source rights assessment, clinical review and evidence versioning remain additional work beyond the reference catalogue and discovery adapter.
-- Automated backup scheduling and retention, recurring restore verification, and production load targets before a patient pilot. One encrypted off-VM backup has been restored successfully.
+- The existing HTTPS preview is at [ReeKnee preview](https://reeknee.129-154-239-50.sslip.io). Before v0.2, checks verified Hive mode, preview-code rejection with 403, unauthenticated rejection with 401, account isolation, duplicate commands and stale-version rejection with 409.
+- Restarting only `reeknee-api` and `reeknee-worker` preserved the session, corrected concern and follow-up. Deployed DeepSeek read the corrected side; repeat message IDs replayed without another model call. pg-boss delivered one in-app notification.
+- The prior cloud web release passed masked-access, icons/fonts, logout/new-session isolation and desktop/390-pixel checks without new browser errors or warnings. Its HTML, JavaScript and fonts matched its local export. These results do not verify the new cloud release.
+- Existing `codeg`, `hive-gateway` and Caddy services remained active. The previous resource observation was about 107 MB API plus 79 MB worker (approximately 178 MiB total), with 6,157 MiB available RAM and 34 GiB remaining disk. This is historical, not v0.2 load-test evidence.
+- The fresh AES-256-GCM backup `/Users/jangs/.config/reeknee/backups/20261112T182058-b23a2d5f.pgdump.aesgcm` restored successfully into a disposable local database with 14 public tables from the old schema, before migration. This pre-upgrade recovery point covers the old schema; the post-upgrade recovery point is verified below. Details are in `OPERATIONS.md`.
+
+## Completed v0.2 cloud verification
+
+- Deployed at the existing HTTPS URL with migrations 1–4. All ten pre-upgrade messages retained their content, roles and timestamps, verified using individual fingerprints. Existing Codeg, Hive gateway and Caddy services remained active; the codeg user cannot read ReeKnee’s private Hive key.
+- A synthetic research turn delivered 109 text deltas through HTTPS, first visible text at 16.47 seconds and completion at 17.50 seconds, with four retrieved citations. Replaying the same ID returned the saved result without a second generation. These timings are one observed research request, not a latency guarantee.
+- Remote conversation/bookmark persistence, context-specific suggestions, personal plan creation, recurring in-app reminder delivery, check-in progress, scoped community reading and account export passed. The smoke account was deleted and its token revoked. No test community content was published. Reusable check: `infrastructure/smoke-preview.py` (one live AI turn).
+- Final cloud browser checks passed on desktop and 390 pixels with fonts, AI status, initial suggestions/history, device voice selection, reminders, calendar and Community. No new browser errors/warnings; the user’s existing browser session was not changed.
+- Post-migration AES-256-GCM backup `/Users/jangs/.config/reeknee/backups/20261112T184119-01df5b47.pgdump.aesgcm` restored successfully with 26 public tables. The disposable restore database was removed.
+- At the final resource check, API service memory (systemd MemoryCurrent) was 114,982,912 bytes and worker 74,301,440 bytes (about 181 MiB combined); VM available memory was 6,103 MiB and disk free 34 GiB. These are point-in-time observations, not capacity/load-test results.
+
+## Release gates before real patient use
+
+- Native Android/iOS builds and physical-device testing, including encryption, offline corrections, permissions and dictation. This Mac has neither Xcode nor the Android SDK installed; JavaScript export is not native runtime validation.
+- Clinical review of content, urgent routing and rehabilitation authority. Reference sources and user-defined records are not clinician-approved prescriptions.
+- Applicable provider data agreements, personal-data permissions, retention and training/human-review terms. Synthetic testing does not establish these permissions.
+- Real identity/onboarding, clinical review workflows and an operational community moderation process beyond the preview.
+- Device push, credentials and monitoring; licensed broad-search configuration where required; governed knowledge ingestion, reuse rights and evidence versioning.
+- Automated backup scheduling/retention, recurring restore drills and production load targets. Verified manual backups are not an automated recovery programme.

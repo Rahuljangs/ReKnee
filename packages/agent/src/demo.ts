@@ -1,7 +1,7 @@
 import type { AgentInput, Concern, Snapshot } from '@reeknee/contracts';
 import { searchResources } from './context.js';
 import type { Completion } from './provider.js';
-import { statedSide, userReportsResolution } from './tools.js';
+import { conditionalHealthRequest, statedSide, userReportsResolution } from './tools.js';
 import type { ToolReply } from './tools.js';
 
 type Action = { name: string; args: (snapshot: Snapshot, results: ToolReply[]) => Record<string, unknown> };
@@ -44,6 +44,14 @@ function reminderTime(text: string, snapshot: Snapshot): string | undefined {
   if (/\btomorrow\b/i.test(text) && !/\b(?:at|am|pm|morning|evening)\b|\d[:.]\d/.test(text)) return new Date(Date.parse(snapshot.serverTime) + 86400_000).toISOString();
   return undefined;
 }
+function localClockTimes(text:string):string[]{
+  const times:string[]=[];
+  for(const match of text.matchAll(/\b(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*([ap])\.?m\.?\b/gi)){
+    const hour=Number(match[1])%12+(match[3]!.toLowerCase()==='p'?12:0);times.push(`${String(hour).padStart(2,'0')}:${match[2]??'00'}`);
+  }
+  for(const match of text.matchAll(/\b([01]\d|2[0-3]):([0-5]\d)\b(?!\s*[ap]\.?m)/gi))times.push(`${match[1]}:${match[2]}`);
+  return [...new Set(times)].sort();
+}
 
 /** Narrow, conservative escalation examples; not a diagnostic or exhaustive triage system. */
 export function urgentResponse(text: string): string | undefined {
@@ -74,7 +82,15 @@ export function createDemoSession(input: AgentInput, starting: Snapshot): DemoSe
   const isSymptom = /\b(?:pain|hurts?|aching|ache|sore|swelling|swollen|stiff|stiffness|worried|worry|anxious)\b/i.test(text);
   const isPersonal = /\b(?:i|i'm|my|it|still|again)\b/i.test(text);
 
-  if (side === 'ambiguous' && (isSymptom || wantsCorrection)) {
+  if((wantsPlan||wantsReminder)&&conditionalHealthRequest(text)){
+    respond=literal('This scripted demo cannot verify that health claim, so I have not created the conditional plan or reminder. If you choose to track it as your own habit regardless, say so and include the times you want. The live AI mode can check published sources.');
+  } else if((wantsPlan||wantsReminder)&&!wantsCancel&&/\b(?:personal|my chosen|i choose|food|seeds?|supplements?|vitamins?|water|meal|protein)\b/i.test(text)&&!/\b(?:learning|education|reading)\b/i.test(text)){
+    const category=/supplement|vitamin/i.test(text)?'supplement':/food|seed|meal|protein/i.test(text)?'nutrition':/exercise|walk/i.test(text)?'exercise':'general';
+    if(wantsPlan)actions.push({name:'create_personal_plan',args:()=>({title:'My chosen personal routine',category,tasks:[{title:'Track my chosen routine',detail:text.slice(0,3000)}]})});
+    const times=localClockTimes(text);
+    if(wantsReminder&&times.length&&/\b(?:daily|every day)\b/i.test(text))actions.push({name:'create_reminder',args:snapshot=>({title:'My chosen routine',detail:text.slice(0,3000),localTimes:times,weekdays:[0,1,2,3,4,5,6],timezone:snapshot.preferences.timezone,startDate:new Intl.DateTimeFormat('en-CA',{timeZone:snapshot.preferences.timezone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(snapshot.serverTime)),enabled:true})});
+    respond=literal(`${wantsPlan?'I saved your personal tracking plan. ':''}${wantsReminder?(times.length&&/\b(?:daily|every day)\b/i.test(text)?`I set the daily reminder for ${times.join(' and ')} in ${starting.preferences.timezone}. `:'Which exact clock times and days would you like for the reminder? '):''}This records your chosen habit; it does not claim a treatment benefit. This is the scripted demo.`);
+  } else if (side === 'ambiguous' && (isSymptom || wantsCorrection)) {
     respond = literal('You mentioned both left and right. Which side is this concern about? I’ll keep the existing record unchanged until that is clear.');
   } else if (/\b(?:what.*(?:remember|know|told|saved)|(?:what|which|show|list).*concerns?|show.*memory|which (?:knee|side)|my progress|how.*doing)\b/i.test(text)) {
     actions.push({ name: 'get_context', args: () => ({}) });

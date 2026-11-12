@@ -73,7 +73,7 @@ test('provider rate limits preserve Retry-After without exposing upstream conten
   const s=await session();
   const limited=createAgent({provider:'hive',apiKey:'synthetic-test-key',fetch:async()=>new Response('upstream-private-payload',{status:429,headers:{'Retry-After':'7'}})});
   const server=await createServer({store,agent:limited,provider:'hive'});
-  const response=await server.inject({method:'POST',url:'/v1/chat',headers:s.headers,payload:{messageId:randomUUID(),content:'Explain what an ACL does.'}});
+  const response=await server.inject({method:'POST',url:'/v1/chat',headers:s.headers,payload:{messageId:randomUUID(),content:'Please say hello.'}});
   assert.equal(response.statusCode,429);assert.equal(response.headers['retry-after'],'7');
   assert.equal(response.json().error.code,'COMPANION_RATE_LIMITED');assert.doesNotMatch(response.body,/upstream-private-payload|synthetic-test-key/);
   await server.close();

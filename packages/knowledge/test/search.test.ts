@@ -9,9 +9,9 @@ const json=(value:unknown,status=200)=>new Response(JSON.stringify(value),{statu
 const html=(value:string)=>new Response(value,{headers:{'content-type':'text/html; charset=utf-8'}});
 const key='mock-provider-key-not-a-secret';
 
-test('unconfigured search is explicit and never calls a network',async()=>{
-  let calls=0;const result=await searchWeb('ACL education',{apiKey:'',fetch:mock(()=>{calls++;throw new Error('Must not be called');})});
-  assert.deepEqual(result,{configured:false,status:'not_configured',results:[]});assert.equal(calls,0);
+test('search without a paid key uses the credential-free scholarly API',async()=>{
+  let calls=0;const result=await searchWeb('ACL education',{apiKey:'',fetch:mock((url,init)=>{calls++;assert.equal(url.origin,'https://www.ebi.ac.uk');assert.equal(url.searchParams.get('resultType'),'core');assert.equal(new Headers(init?.headers).get('authorization'),null);return json({hitCount:0,resultList:{result:[]}});})});
+  assert.deepEqual(result,{configured:true,status:'ok',results:[]});assert.equal(calls,1);
 });
 
 test('Brave query uses server credentials and accepts only exact approved publishers',async()=>{
