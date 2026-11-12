@@ -12,7 +12,9 @@ export interface Followup { id: string; concernId: string; concernVersion: numbe
 export interface AppNotification { id: string; concernId?: string; reminderId?:string; kind?:'concern'|'reminder'; title: string; body: string; read: boolean; createdAt: string }
 export interface MemoryFact { key: string; text: string; sourceIds: string[]; updatedAt: string; kind: 'profile' | 'concern' | 'plan' | 'preference' | 'reminder' }
 export interface SourceCitation {id:string;title:string;url:string;publisher:string;snippet:string;evidenceType:'scholarly'|'clinical'|'general'|'community';retrievedAt?:string;supportedClaims?:string[]}
-export interface Message { id: string; role: 'user' | 'assistant'; content: string; createdAt: string; resourceIds?: string[]; conversationId?:string; bookmarked?:boolean; sources?:SourceCitation[]; suggestions?:string[] }
+/** Server-authored receipt, created only from a committed command result. Never model-invented. */
+export interface SavedAction {type:'plan'|'reminder'|'concern'|'checkin'|'bookmark';id:string;title:string;operation:'created'|'updated'|'completed'|'cancelled';version?:number;targetType?:'message'|'conversation'}
+export interface Message { id: string; role: 'user' | 'assistant'; content: string; createdAt: string; resourceIds?: string[]; conversationId?:string; bookmarked?:boolean; sources?:SourceCitation[]; suggestions?:string[];actions?:SavedAction[] }
 export interface Conversation {id:string;title:string;version:number;archived:boolean;bookmarked:boolean;isDefault:boolean;createdAt:string;updatedAt:string}
 export interface Reminder {id:string;title:string;detail:string;version:number;localTimes:string[];weekdays:number[];timezone:string;startDate:string;enabled:boolean;planId?:string;taskId?:string;provenance:'user_defined';nextDueAt:string|null;createdAt:string;updatedAt:string}
 export interface Checkin {id:string;targetType:'plan'|'task'|'reminder';targetId:string;localDate:string;slot?:string;timezone:string;completed:boolean;note:string;createdAt:string;updatedAt:string}

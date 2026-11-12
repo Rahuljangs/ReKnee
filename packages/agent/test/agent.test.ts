@@ -130,7 +130,7 @@ test('Hive graph bounds tool execution at four and keeps hidden reasoning off th
   assert.equal(store.commands.length, 4);
   assert.equal(bodies[1]?.tools, undefined);
   assert.doesNotMatch(result.content, /All six saved/);
-  assert.match(result.content, /Some requested changes/);
+  assert.match(result.content, /Created/);
   assert.ok(store.state.concerns.every(concern => concern.details === 'My right knee hurts'));
   assert.equal(JSON.stringify(agent.getMetadata()).includes('secret-for-test'), false);
 });
@@ -142,7 +142,8 @@ test('Hive graph refreshes state after a write and sends reasoning only back to 
     const body = JSON.parse(String(init?.body));
     if (turn++ === 0) return new Response(JSON.stringify({ choices: [{ message: { content: null, reasoning_content: 'private model reasoning', tool_calls: [toolCall('record_concern', { title: 'Right knee pain', details: 'summary', side: 'right', bodyRegion: 'knee' })] } }] }), { headers: { 'content-type': 'application/json' } });
     assert.match(body.messages[1].content, /Right knee pain/);
-    assert.ok(body.messages.some((message: { reasoning_content?: string }) => message.reasoning_content === 'private model reasoning'));
+    if(body.tools)assert.ok(body.messages.some((message: { reasoning_content?: string }) => message.reasoning_content === 'private model reasoning'));
+    else assert.ok(!body.messages.some((message: { reasoning_content?: string }) => message.reasoning_content));
     return jsonCompletion('I saved your report.');
   } });
   const result = await agent.run(store.input('My right knee hurts'), store.tools);

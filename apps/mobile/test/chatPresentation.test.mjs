@@ -1,0 +1,6 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';import {conversationSuggestions,reminderNextOccurrence} from '../src/chatPresentation.ts';
+const answer={id:'a',role:'assistant',content:'Saved',createdAt:'2026-11-13T00:00:00Z',suggestions:['View my reminder','Change its time']};
+test('follow-up suggestions stay hidden during a pending or failed newer turn',()=>{assert.deepEqual(conversationSuggestions([answer],true,['Initial']),[]);assert.deepEqual(conversationSuggestions([answer,{...answer,id:'u',role:'user'}],false,['Initial']),[]);});
+test('only the newest reply supplies chips; absent chips never revive old or initial suggestions',()=>{assert.deepEqual(conversationSuggestions([answer],false,['Initial']),answer.suggestions);assert.deepEqual(conversationSuggestions([answer,{...answer,id:'new',suggestions:undefined}],false,['Initial']),[]);assert.deepEqual(conversationSuggestions([],false,['Initial','Initial','  ']),['Initial']);});
+
+test('next occurrence uses the saved reminder timezone across a UTC date boundary',()=>{const reminder={enabled:true,nextDueAt:'2026-11-12T23:30:00Z',timezone:'Asia/Kolkata'};assert.match(reminderNextOccurrence(reminder,'en-GB'),/13 Nov 2026/);assert.match(reminderNextOccurrence(reminder,'en-GB'),/05:00/);assert.equal(reminderNextOccurrence({...reminder,enabled:false}),null);});

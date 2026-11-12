@@ -14,16 +14,18 @@ export function materializeMemory(snapshot: Snapshot): MemoryFact[] {
 }
 
 export function contextFor(snapshot: Snapshot) {
+  const local=(value:string|null,timezone=snapshot.preferences.timezone)=>value?new Intl.DateTimeFormat('en',{timeZone:timezone,year:'numeric',month:'long',day:'numeric',weekday:'short',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(value)):null;
   return {
     revision: snapshot.revision,
     serverTime: snapshot.serverTime,
+    currentLocalTime:local(snapshot.serverTime),
     profile: snapshot.profile,
     preferences: snapshot.preferences,
     concerns: snapshot.concerns,
     observations: snapshot.observations.slice(-40),
     plans: snapshot.plans,
     activities: snapshot.logs.slice(-30),
-    reminders: snapshot.reminders??[],
+    reminders: (snapshot.reminders??[]).map(reminder=>({...reminder,nextDueLocal:local(reminder.nextDueAt,reminder.timezone)})),
     checkins: (snapshot.checkins??[]).slice(-50),
     progress: snapshot.progress,
     conversations: (snapshot.conversations??[]).map(({id,title,archived,bookmarked})=>({id,title,archived,bookmarked})),

@@ -1,10 +1,12 @@
 import { z } from 'zod';
 import { commandSchema, COMMUNITY_CHANNELS } from '@reeknee/contracts';
-import type { AgentTools, CommandDraft, Snapshot } from '@reeknee/contracts';
+import type { AgentTools, CommandDraft, Snapshot, SavedAction } from '@reeknee/contracts';
 import { contextFor, searchResources } from './context.js';
 import type { ToolCall, ToolDefinition } from './provider.js';
 import { AgentError } from './provider.js';
 import type { ResearchResult } from '@reeknee/knowledge';
+import {conditionalRequest,resolveIntent, trustedUserText} from './intent.js';
+import type {ResolvedIntent} from './intent.js';
 
 const short = z.string().trim().min(1).max(200);
 const detail = z.string().trim().max(3000);
@@ -89,14 +91,14 @@ export function userReportsResolution(text: string): boolean {
     && /\b(?:resolved|pain(?: is|'s)? gone|swelling(?: is|'s)? gone|no (?:more )?pain|doesn'?t hurt anymore|no longer hurts|close (?:it|this|that|the concern)|all better)\b/i.test(text);
 }
 
-export interface ToolReply { ok: boolean; code?: string; data?: unknown; entityId?: string }
-export interface ToolExecution { reply: ToolReply; snapshot: Snapshot; wrote: boolean }
+export interface ToolReply { ok: boolean; code?: string; data?: unknown; entityId?: string;confirmed?:boolean;duplicate?:boolean;action?:SavedAction;message?:string }
+export interface ToolExecution { reply: ToolReply; snapshot: Snapshot; wrote: boolean;command?:CommandDraft }
 
 const PUBLIC_ERRORS = new Set(['VERSION_CONFLICT', 'STALE_VERSION', 'CONFLICT', 'NOT_FOUND', 'FOLLOWUPS_DISABLED', 'INVALID_COMMAND', 'VALIDATION_ERROR', 'INVALID_STATE', 'FORBIDDEN', 'RATE_LIMITED']);
 const placeholderOperationId = '00000000-0000-4000-8000-000000000001';
 
-export interface ToolEnvironment {research?:(query:string,communityRequested?:boolean)=>Promise<ResearchResult>}
-export function conditionalHealthRequest(text:string):boolean{return !/\b(?:regardless|anyway|even if|whether or not)\b/i.test(text)&&/\b(?:if|provided|only when|only if)\b[^.!?]{0,180}\b(?:true|help|helps|helpful|work|works|effective|good|benefit|heal|healing|improve|proven|safe)\b/i.test(text);}
+export interface ToolEnvironment {research?:(query:string,communityRequested?:boolean)=>Promise<ResearchResult>;intent?:ResolvedIntent;conversationId?:string}
+export const conditionalHealthRequest=conditionalRequest;
 function inventedQuantity(text:string,allowed:string):boolean{
   const quantities=text.match(/\b\d+(?:\.\d+)?\s*(?:mg|mcg|g|kg|ml|litres?|cups?|tablets?|capsules?|reps?|sets?|minutes?|hours?)\b/gi)??[];
   const normalized=allowed.toLowerCase().replace(/\s+/g,'');return quantities.some(quantity=>!normalized.includes(quantity.toLowerCase().replace(/\s+/g,'')));
@@ -113,9 +115,26 @@ function concernReport(text:string):boolean{
   const request=/\b(?:record|save|note|update|correct|change|close|reopen|track)\b/i.test(text)&&/\b(?:concern|symptom|pain|swelling|side|knee|leg|calf|it|this|that)\b/i.test(text);
   return personal&&report||request;
 }
+function activityTerms(text:string):Set<string>{
+  const stop=new Set('a an the one every each daily day morning evening afternoon night at am pm my your user chosen selected defined personal habit routine plan task reminder timer alarm checklist normal own choice track tracking follow instruction instructions please create make add put set save eat eating drink drinking take taking have serving break food for to and of in on as is this that it not no medical treatment benefit implied good i me you can could want need with time times twice once keep per do by'.split(' '));
+  const clean=text.toLowerCase().replace(/\b\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?\b|\b\d{1,2}:\d{2}\b/g,' ').replace(/\b\d+(?:\.\d+)?\s*(?:mg|mcg|g|kg|ml|litres?|cups?|tablets?|capsules?|reps?|sets?|mins?|minutes?|hours?)\b/g,' ');
+  return new Set((clean.match(/[a-z]+(?:\d+)?|\d+(?:\.\d+)?(?:mg|mcg|g|ml)?/g)??[]).map(word=>word.length>4?word.replace(/s$/,''):word).filter(word=>!stop.has(word)&&!/^\d+$/.test(word)));
+}
+function sameActivity(a:string,b:string):boolean{
+  const left=activityTerms(a),right=activityTerms(b);if(!left.size||!right.size)return false;
+  const common=[...left].filter(word=>right.has(word));
+  return common.length>=Math.min(2,left.size,right.size)&&common.length/Math.min(left.size,right.size)>=0.8;
+}
+function explicitlySeparate(text:string):boolean{return /\b(?:another|second|separate|additional|duplicate)\b/i.test(text)&&! /\b(?:don't|do not|no|not)\b[^.!?]{0,30}\b(?:another|second|separate|additional|duplicate)\b/i.test(text);}
+function quantities(text:string):string{
+  return [...new Set((text.toLowerCase().match(/\b\d+(?:\.\d+)?\s*(?:mg|mcg|g|kg|ml|litres?|cups?|tablets?|capsules?|reps?|sets?|mins?|minutes?|hours?)\b/g)??[]).map(value=>value.replace(/\s+/g,'').replace(/minutes?$/,'min').replace(/mins$/,'min').replace(/s$/,'')))].sort().join('|');
+}
 export async function executeTool(call: ToolCall, tools: AgentTools, userMessage: string, signal?: AbortSignal, environment:ToolEnvironment={}): Promise<ToolExecution> {
   if (signal?.aborted) throw new AgentError('ABORTED');
   let snapshot = await tools.getSnapshot();
+  const intent=environment.intent??resolveIntent({messageId:'',content:userMessage,snapshot,conversationId:environment.conversationId},snapshot);
+  userMessage=trustedUserText(userMessage);
+  const reportedMessage=userMessage;
   const reject = (code: string): ToolExecution => ({ reply: { ok: false, code }, snapshot, wrote: false });
   if (!Object.hasOwn(schemas, call.function.name)) return reject('UNKNOWN_TOOL');
   const name = call.function.name as ToolName;
@@ -144,6 +163,10 @@ export async function executeTool(call: ToolCall, tools: AgentTools, userMessage
     const result=await environment.research(args.query as string,args.communityRequested as boolean|undefined);
     return {reply:{ok:true,data:result},snapshot,wrote:false};
   }
+  if(intent.noChanges)return reject('NO_CHANGE_REQUESTED');
+  // Every mutation gate consumes the positive current clause, never a negated
+  // command that merely occurred next to a permitted read request.
+  userMessage=intent.positiveText;
   let draft: CommandDraft;
   switch (name) {
     case 'record_concern': {
@@ -151,7 +174,7 @@ export async function executeTool(call: ToolCall, tools: AgentTools, userMessage
       const actualSide = statedSide(userMessage);
       if (args.side !== 'unspecified' && args.side !== actualSide) return reject('LATERALITY_NEEDS_CLARIFICATION');
       if (actualSide === 'ambiguous') return reject('LATERALITY_NEEDS_CLARIFICATION');
-      draft = { type: 'concern.create', payload: { title: args.title as string, details: userMessage.slice(0, 3000), side: args.side as 'left' | 'right' | 'unspecified', bodyRegion: args.bodyRegion as string } };
+      draft = { type: 'concern.create', payload: { title: args.title as string, details: reportedMessage.slice(0, 3000), side: args.side as 'left' | 'right' | 'unspecified', bodyRegion: args.bodyRegion as string } };
       break;
     }
     case 'update_concern': {
@@ -162,12 +185,13 @@ export async function executeTool(call: ToolCall, tools: AgentTools, userMessage
       if (args.side && args.side !== concern.side && args.side !== statedSide(userMessage)) return reject('LATERALITY_NEEDS_CLARIFICATION');
       if (args.status === 'user_reports_resolved' && !userReportsResolution(userMessage)) return reject('RESOLUTION_NEEDS_USER_REPORT');
       const { concernId: _id, expectedVersion: _version, ...payload } = args;
-      if (payload.details !== undefined) payload.details = userMessage.slice(0, 3000);
+      if (payload.details !== undefined) payload.details = reportedMessage.slice(0, 3000);
       draft = { type: 'concern.update', entityId: concern.id, expectedVersion: concern.version, payload } as CommandDraft;
       break;
     }
     case 'create_learning_plan': {
-      if(!/\b(?:plan|checklist|learning list)\b/i.test(userMessage)||!/\b(?:create|make|build|add|save|want|need|give|please)\b/i.test(userMessage))return reject('PLAN_NEEDS_REQUEST');
+      if(intent.conditional)return reject('CONDITIONAL_REQUEST_NEEDS_CHOICE');
+      if(!intent.allowCreatePlan)return reject('PLAN_NEEDS_REQUEST');
       const resources = [...new Set(args.resourceIds as string[])].map(id => snapshot.resources.find(resource => resource.id === id));
       if (resources.some(resource => !resource)) return reject('UNKNOWN_RESOURCE');
       draft = { type: 'plan.create', payload: { title: args.title as string, kind: 'learning', sourceLabel: 'Reference-only educational checklist; not a treatment plan', tasks: [
@@ -178,38 +202,50 @@ export async function executeTool(call: ToolCall, tools: AgentTools, userMessage
     }
     case 'create_personal_plan':
     case 'update_personal_plan':{
-      if(!/\b(?:plan|routine|checklist|track|schedule|add|change|update|revise|replace|create|make|build)\b/i.test(userMessage))return reject('PLAN_NEEDS_REQUEST');
-      if(conditionalHealthRequest(userMessage))return reject('CONDITIONAL_REQUEST_NEEDS_CHOICE');
+      if(intent.conditional)return reject('CONDITIONAL_REQUEST_NEEDS_CHOICE');
+      if(!(name==='create_personal_plan'?intent.allowCreatePlan:intent.allowUpdatePlan))return reject('PLAN_NEEDS_REQUEST');
       const existing=name==='update_personal_plan'?snapshot.plans.find(plan=>plan.id===args.planId):undefined;
       if(name==='update_personal_plan'&&(!existing||existing.kind!=='personal'))return reject('PERSONAL_PLAN_REQUIRED');
       if(existing&&existing.version!==args.expectedVersion)return reject('VERSION_CONFLICT');
-      if(inventedQuantity(JSON.stringify(args.tasks),userMessage+' '+JSON.stringify(existing?.tasks??[])))return reject('QUANTITY_NEEDS_USER_CHOICE');
+      if(!existing&&!explicitlySeparate(intent.currentText)){
+        const proposed=JSON.stringify(args.tasks);
+        const candidates=snapshot.plans.filter(plan=>plan.kind==='personal'&&sameActivity(proposed,plan.tasks.map(task=>`${task.title} ${task.detail}`).join(' '))&&sameActivity(intent.trustedUserText,plan.tasks.map(task=>`${task.title} ${task.detail}`).join(' ')));
+        if(candidates.length){const plan=candidates[0]!;const sameQuantities=quantities(proposed)===quantities(JSON.stringify(plan.tasks));return {reply:{ok:sameQuantities,code:sameQuantities?'EXISTING_ITEM':'EXISTING_ITEM_DIFFERENT_DETAILS',entityId:plan.id,message:sameQuantities?`A matching personal task already exists as “${plan.title}” in Recovery → Plans. No second copy was created. Reuse it, or ask whether the user means to change it or create a separate item.`:`A similar task “${plan.title}” exists, but its quantities differ from this request. The request is NOT fulfilled. Ask whether to update the existing task or keep a separate routine; do not silently reuse the old quantity.`,data:{existing:plan,proposed:args,candidates:candidates.map(item=>({id:item.id,title:item.title}))}},snapshot,wrote:false};}
+      }
+      if(existing&&intent.targetActions.some(action=>action.type==='plan')&&!intent.targetActions.some(action=>action.type==='plan'&&action.id===existing.id))return reject('TARGET_NEEDS_CLARIFICATION');
+      if(inventedQuantity(JSON.stringify(args.tasks),intent.trustedUserText+' '+JSON.stringify(existing?.tasks??[])))return reject('QUANTITY_NEEDS_USER_CHOICE');
       const payload={title:args.title,category:args.category,tasks:args.tasks,sourceLabel:'User-defined personal tracking; no treatment benefit implied'};
       draft=(existing?{type:'plan.revise',entityId:existing.id,expectedVersion:existing.version,payload}:{type:'plan.create',payload:{...payload,kind:'personal'}}) as CommandDraft;
       break;
     }
     case 'set_plan_status':{
       const plan=snapshot.plans.find(item=>item.id===args.planId);if(!plan)return reject('NOT_FOUND');
-      const words=args.status==='paused'?/\b(?:pause|stop|hold)\b/i:args.status==='completed'?/\b(?:complete|completed|finished|done)\b/i:/\b(?:resume|restart|activate|start)\b/i;
-      if(!words.test(userMessage))return reject('STATUS_NEEDS_USER_REQUEST');
+      const words=args.status==='paused'?/\b(?:pause|stop|hold|cancel)\b/i:args.status==='completed'?/\b(?:complete|completed|finished|done)\b/i:/\b(?:resume|restart|activate|start)\b/i;
+      if(!words.test(userMessage)&&!(args.status==='paused'&&intent.allowCancelPlan))return reject('STATUS_NEEDS_USER_REQUEST');
       draft={type:'plan.status',entityId:plan.id,expectedVersion:args.expectedVersion as number,payload:{status:args.status as 'active'|'paused'|'completed'}};break;
     }
     case 'create_reminder':
     case 'update_reminder':{
-      if(!/\b(?:remind(?:er)?s?|ping|notify|schedule|change|update|move)\b/i.test(userMessage))return reject('REMINDER_NEEDS_REQUEST');
-      if(conditionalHealthRequest(userMessage))return reject('CONDITIONAL_REQUEST_NEEDS_CHOICE');
+      if(intent.conditional)return reject('CONDITIONAL_REQUEST_NEEDS_CHOICE');
+      if(!(name==='create_reminder'?intent.allowCreateReminder:intent.allowUpdateReminder))return reject('REMINDER_NEEDS_REQUEST');
       const existing=name==='update_reminder'?(snapshot.reminders??[]).find(item=>item.id===args.reminderId):undefined;
       if(name==='update_reminder'&&!existing)return reject('NOT_FOUND');
       if(existing&&existing.version!==args.expectedVersion)return reject('VERSION_CONFLICT');
-      if((args.localTimes as string[]).some(time=>!existing?.localTimes.includes(time)&&!mentionedTime(time,userMessage)))return reject('CLOCK_TIMES_NEED_USER_CHOICE');
-      if(args.timezone!==snapshot.preferences.timezone&&args.timezone!==existing?.timezone&&!userMessage.includes(args.timezone as string))return reject('TIMEZONE_NEEDS_USER_CHOICE');
+      if(!existing&&!explicitlySeparate(intent.currentText)){
+        const candidates=snapshot.reminders.filter(reminder=>sameActivity(`${args.title} ${args.detail}`,`${reminder.title} ${reminder.detail}`)&&sameActivity(intent.trustedUserText,`${reminder.title} ${reminder.detail}`));
+        if(candidates.length){const reminder=candidates[0]!;const sameSchedule=JSON.stringify([...reminder.localTimes].sort())===JSON.stringify([...(args.localTimes as string[])].sort())&&JSON.stringify([...reminder.weekdays].sort())===JSON.stringify([...(args.weekdays as number[])].sort())&&reminder.timezone===args.timezone;const sameQuantities=quantities(`${args.title} ${args.detail}`)===quantities(`${reminder.title} ${reminder.detail}`);const equivalent=sameSchedule&&sameQuantities;return {reply:{ok:equivalent,code:equivalent?'EXISTING_ITEM':'EXISTING_ITEM_DIFFERENT_DETAILS',entityId:reminder.id,message:`A matching reminder already exists as “${reminder.title}” in Recovery → Reminders at ${reminder.localTimes.join(', ')} (${reminder.timezone}). No second copy was created.${equivalent?' Reuse the existing schedule.':' Its schedule or quantities differ, so this request is NOT fulfilled. Ask whether to update this existing reminder or create a separate one; never silently reuse different instructions.'}`,data:{existing:reminder,sameSchedule,sameQuantities,proposed:args,candidates:candidates.map(item=>({id:item.id,title:item.title}))}},snapshot,wrote:false};}
+      }
+      if(existing&&intent.targetActions.some(action=>action.type==='reminder')&&!intent.targetActions.some(action=>action.type==='reminder'&&action.id===existing.id))return reject('TARGET_NEEDS_CLARIFICATION');
+      if((args.localTimes as string[]).some(time=>!existing?.localTimes.includes(time)&&!intent.clockTimes.includes(time)))return reject('CLOCK_TIMES_NEED_USER_CHOICE');
+      if(args.timezone!==snapshot.preferences.timezone&&args.timezone!==existing?.timezone&&!intent.trustedUserText.includes(args.timezone as string))return reject('TIMEZONE_NEEDS_USER_CHOICE');
       const relatedPlan=snapshot.plans.find(item=>item.id===args.planId);
-      if(inventedQuantity(`${args.title} ${args.detail}`,userMessage+' '+JSON.stringify(existing??{})+' '+JSON.stringify(relatedPlan??{})))return reject('QUANTITY_NEEDS_USER_CHOICE');
+      if(inventedQuantity(`${args.title} ${args.detail}`,intent.trustedUserText+' '+JSON.stringify(existing??{})+' '+JSON.stringify(relatedPlan??{})))return reject('QUANTITY_NEEDS_USER_CHOICE');
       const {reminderId:_reminder,expectedVersion:_version,...payload}=args;
       draft=(existing?{type:'reminder.update',entityId:existing.id,expectedVersion:existing.version,payload}:{type:'reminder.create',payload}) as CommandDraft;break;
     }
     case 'toggle_reminder':{
       if(!(args.enabled?/\b(?:enable|resume|restart|turn on|start)\b/i:/\b(?:disable|pause|stop|cancel|turn off|remove)\b/i).test(userMessage))return reject('REMINDER_NEEDS_REQUEST');
+      if(intent.targetActions.some(action=>action.type==='reminder')&&!intent.targetActions.some(action=>action.type==='reminder'&&action.id===args.reminderId))return reject('TARGET_NEEDS_CLARIFICATION');
       draft={type:'reminder.toggle',entityId:args.reminderId as string,expectedVersion:args.expectedVersion as number,payload:{enabled:args.enabled as boolean}};break;
     }
     case 'log_checkin':{
@@ -222,7 +258,7 @@ export async function executeTool(call: ToolCall, tools: AgentTools, userMessage
       draft=(name==='bookmark_message'?{type:'message.bookmark',entityId:args.messageId,payload:{bookmarked:args.bookmarked}}:{type:'conversation.bookmark',entityId:args.conversationId,expectedVersion:args.expectedVersion,payload:{bookmarked:args.bookmarked}}) as CommandDraft;break;
     }
     case 'schedule_followup': {
-      if (!/\b(?:remind(?:er)?s?|check.?ins?|follow.?ups?|check (?:on|with) me|ping me)\b/i.test(userMessage)) return reject('FOLLOWUP_NEEDS_REQUEST');
+      if (!/\b(?:remind(?:er)?s?|timers?|alarms?|check.?ins?|follow.?ups?|check (?:on|with) me|ping me)\b/i.test(intent.trustedUserText)) return reject('FOLLOWUP_NEEDS_REQUEST');
       if (!snapshot.preferences.followupsEnabled) return reject('FOLLOWUPS_DISABLED');
       const concern = snapshot.concerns.find(item => item.id === args.concernId);
       if (!concern) return reject('NOT_FOUND');
@@ -250,15 +286,31 @@ export async function executeTool(call: ToolCall, tools: AgentTools, userMessage
   if (!checked.success) return reject('INVALID_ARGUMENTS');
   // Parse again at the shared boundary, but operation IDs and source attribution belong to the server.
   const { operationId: _operation, sourceMessageId: _source, ...validatedDraft } = checked.data;
+  let result:Awaited<ReturnType<AgentTools['execute']>>;
   try {
     if (signal?.aborted) throw new AgentError('ABORTED');
-    const result = await tools.execute(validatedDraft as CommandDraft);
-    snapshot = await tools.getSnapshot(); // Never continue from a pre-write or tool-proposed snapshot.
-    return { reply: { ok: true, entityId: result.entityId, data: { revision: snapshot.revision, context: contextFor(snapshot) } }, snapshot, wrote: true };
+    result = await tools.execute(validatedDraft as CommandDraft);
   } catch (error) {
     if (signal?.aborted) throw new AgentError('ABORTED');
-    const code = typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string' && PUBLIC_ERRORS.has(error.code) ? error.code : 'ACTION_NOT_SAVED';
-    snapshot = await tools.getSnapshot();
-    return reject(code);
+    const code = typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string' && PUBLIC_ERRORS.has(error.code) ? error.code : 'ACTION_STATUS_UNKNOWN';
+    try{snapshot=await tools.getSnapshot();}catch{/* Keep the last confirmed snapshot; never invent a failed write. */}
+    return {...reject(code),command:validatedDraft as CommandDraft};
   }
+  // The command's transaction result is proof of persistence. A later read failure
+  // cannot turn that successful write into a failed action or justify repeating it.
+  snapshot=result.snapshot;
+  let refreshUnavailable=false;
+  try{snapshot=await tools.getSnapshot();}catch{refreshUnavailable=true;}
+  const command=validatedDraft as CommandDraft;
+  const action=savedAction(command,result.entityId,result.snapshot);
+  return {reply:{ok:true,confirmed:true,duplicate:result.duplicate,entityId:result.entityId,action,message:refreshUnavailable?'The update is confirmed saved; the subsequent refresh was unavailable.':undefined,data:{revision:snapshot.revision,context:contextFor(snapshot)}},snapshot,wrote:true,command};
+}
+
+export function savedAction(command:CommandDraft,entityId:string|undefined,snapshot:Snapshot):SavedAction|undefined{
+  const id=entityId??('entityId'in command?command.entityId:undefined);if(!id)return;
+  if(command.type.startsWith('plan.')){const plan=snapshot.plans.find(item=>item.id===id);if(plan)return {type:'plan',id,title:plan.title,operation:command.type==='plan.create'?'created':command.type==='plan.status'&&command.payload.status==='completed'?'completed':'updated',version:plan.version};}
+  if(command.type.startsWith('reminder.')){const reminder=snapshot.reminders.find(item=>item.id===id);if(reminder)return {type:'reminder',id,title:reminder.title,operation:command.type==='reminder.create'?'created':!reminder.enabled?'cancelled':'updated',version:reminder.version};}
+  if(command.type.startsWith('concern.')){const concern=snapshot.concerns.find(item=>item.id===id);if(concern)return {type:'concern',id,title:concern.title,operation:command.type==='concern.create'?'created':concern.status==='user_reports_resolved'?'completed':'updated',version:concern.version};}
+  if(command.type==='checkin.log')return {type:'checkin',id,title:'Check-in',operation:command.payload.completed?'completed':'updated'};
+  if(command.type==='message.bookmark'||command.type==='conversation.bookmark')return {type:'bookmark',id,title:command.type==='message.bookmark'?'Message bookmark':'Chat bookmark',operation:command.payload.bookmarked?'created':'cancelled',targetType:command.type==='message.bookmark'?'message':'conversation'};
 }

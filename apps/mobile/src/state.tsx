@@ -9,7 +9,7 @@ import { readValue, writeValue } from './storage';
 import { createSessionFence, readSessionCache, type SessionCache } from './sessionScope';
 
 type Session = Pick<SessionResponse, 'token' | 'expiresAt'> & { cacheId: string };
-export type Queued = { id: string; status: 'pending' | 'conflict' | 'failed'; error?: string; retryable?: boolean; attemptedAt?:string; createdAt: string } & ({ kind: 'command'; command: Command } | { kind: 'chat'; content: string; conversationId?: string });
+export type Queued = { id: string; status: 'pending' | 'conflict' | 'failed'; error?: string; retryable?: boolean; attemptedAt?:string; createdAt: string } & ({ kind: 'command'; command: Command } | { kind: 'chat'; content: string; conversationId?: string; partialResponse?:string });
 const configured = process.env.EXPO_PUBLIC_API_URL?.replace(/\/$/, '');
 export const apiBase = configured ?? (Platform.OS === 'web' && typeof location !== 'undefined' ? (location.port === '8081' ? `${location.protocol}//${location.hostname}:3100` : location.origin) : 'http://localhost:3100');
 class RequestError extends Error { constructor(public status: number, message: string, public code?: string) { super(message); } }
@@ -71,7 +71,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if(!conversationId)throw new RequestError(400,'This message has no saved conversation. Discard it and send a new one.','CONVERSATION_MISSING');
     if(!fence.current(scope))throw new Error('Your session changed.');
     setActiveTurn({id:item.id,conversationId:conversationId??'',phase:'connecting',label:'Getting ready…',text:''});
-    const abort=new AbortController();const timeout=setTimeout(()=>abort.abort(),180000);let completed:ChatResponse|undefined;
+    const abort=new AbortController();const timeout=setTimeout(()=>abort.abort(),180000);let completed:ChatResponse|undefined;let partialResponse='';
     try {
       const response=await expoFetch(`${apiBase}/v1/chat/stream`,{method:'POST',headers:{'Content-Type':'application/json',Accept:'text/event-stream',Authorization:`Bearer ${owner.token}`},body:JSON.stringify({messageId:item.id,content:item.content,conversationId}),signal:abort.signal});
       if(!response.ok){const data=await response.json().catch(()=>null);throw new RequestError(response.status,data?.error?.message??`Request failed (${response.status}).`,data?.error?.code);}
@@ -79,14 +79,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       await consumeEvents(response.body,frame=>{
         if(!fence.current(scope)){abort.abort();return;}
         const value=frame.data as Record<string,unknown>;
+        if(frame.event==='status'&&value.phase==='writing')partialResponse='';
         if(frame.event==='status'&&typeof value.label==='string')setActiveTurn(previous=>previous?.id===item.id?{...previous,phase:String(value.phase??'working'),label:value.label as string,...(value.phase==='writing'?{text:''}:{})}:previous);
+        if(frame.event==='delta'&&typeof value.text==='string')partialResponse+=value.text;
         if(frame.event==='delta'&&typeof value.text==='string')setActiveTurn(previous=>previous?.id===item.id?{...previous,phase:'writing',label:'Writing a response',text:previous.text+value.text}:previous);
         if(frame.event==='complete')completed=(value.result??value) as unknown as ChatResponse;
         if(frame.event==='error')throw new RequestError(503,String(value.message??'The response could not finish.'),String(value.code??'PROVIDER_ERROR'));
       });
       if(!completed?.snapshot||!completed.message)throw new Error('The connection ended before the response was saved. Retry this message when you’re ready.');
       return completed;
-    } finally {clearTimeout(timeout);if(fence.current(scope))setActiveTurn(null);}
+    } catch(error){throw Object.assign(error instanceof Error?error:new Error('The response was interrupted.'),{partialResponse});} finally {clearTimeout(timeout);}
   },[fence]);
   const flush = useCallback(async () => {
     const owner = session.current, scope = fence.capture();
@@ -103,6 +105,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           if ('provider' in result) setProvider(result.provider);
           await accept(result.snapshot, scope);
           if (!fence.current(scope)) break;
+          if(item.kind==='chat')setActiveTurn(null);
           if(item.kind==='command'&&item.command.type==='conversation.create'&&pendingConversationCreate.current===item.id&&'entityId' in result&&result.entityId){selectedConversation.current=result.entityId;setActiveConversationId(result.entityId);pendingConversationCreate.current=null;await fence.enqueue(scope,()=>writeValue('activeConversation',{sessionId:owner.cacheId,value:result.entityId}));}
           await saveQueue(queued.current.filter(q => q.id !== item.id), scope);
           if (fence.current(scope)) { setOnline(true); setError(null); }
@@ -111,9 +114,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           if (item.kind === 'chat') {
             const retryable = !(e instanceof RequestError) || e.status >= 500 || [408,429].includes(e.status) || e.code === 'TURN_BUSY';
             const message = e instanceof RequestError ? e.message : 'The connection ended before a response arrived. Reconnect and retry this message when you’re ready.';
-            await saveQueue(queued.current.map(q => q.id === item.id ? { ...q, status:'failed', retryable, error:message } : q), scope);
+            const partialResponse=e instanceof Error&&'partialResponse'in e?String(e.partialResponse):undefined;
+            await saveQueue(queued.current.map(q => q.id === item.id ? { ...q, status:'failed', retryable, error:message, ...(partialResponse?{partialResponse}:{}) } : q), scope);
+            if(fence.current(scope))setActiveTurn(null);
             if (!fence.current(scope)) break;
             setOnline(e instanceof RequestError); setError(message);
+            // A committed tool action can survive a failed final answer. Read it back without running the agent again.
+            await refresh();
+            if(!fence.current(scope))break;
             // A chat retry can incur provider costs. Never repeat it on a timer: the user explicitly retries the same message ID.
             continue;
           }
@@ -125,7 +133,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           } else { setOnline(false); setToast('Saved on this device. We’ll retry when you reconnect.'); break; }
         }
       }
-    } finally { if (busy.current === scope) busy.current = null; if (fence.current(scope)) setSyncing(false); }
+    } finally { if (busy.current === scope) busy.current = null; if (fence.current(scope)) {setSyncing(false);setActiveTurn(null);} }
   }, [accept, saveQueue, refresh, fence, streamChat]);
   useEffect(() => { let mounted = true; const scope = fence.capture(); void request<{provider:'demo'|'hive'}>('/health').then(h=>{if(mounted)setProvider(h.provider);}).catch(()=>{}); (async () => {
     try {
@@ -152,7 +160,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     } catch (e) { if (mounted && fence.current(scope)) setError(e instanceof Error ? e.message : 'Could not open local storage.'); }
     finally { if (mounted && fence.current(scope)) setLoading(false); }
   })(); return () => { mounted = false; fence.advance(); }; }, [refresh, flush, fence]);
-  useEffect(() => { const sub = AppState.addEventListener('change', value => { if (value === 'active') { void refresh(); void flush(); } }); const interval = setInterval(() => { if (queued.current.some(q => q.status === 'pending')) void flush(); }, 15000); return () => { sub.remove(); clearInterval(interval); }; }, [flush, refresh]);
+  useEffect(() => { const sub = AppState.addEventListener('change', value => { if (value === 'active') { void refresh(); void flush(); } }); const interval = setInterval(() => { if (queued.current.some(q => q.status === 'pending')) void flush(); }, 15000); const foregroundRefresh = setInterval(() => { if (AppState.currentState === 'active' && session.current && busy.current === null) void refresh(); }, 60000); return () => { sub.remove(); clearInterval(interval); clearInterval(foregroundRefresh); }; }, [flush, refresh]);
   useEffect(() => { if (!toast) return; const timer = setTimeout(() => setToast(null), 5000); return () => clearTimeout(timer); }, [toast]);
   const start = async (accessCode?: string) => {
     if (transitioning.current || busy.current !== null) return;

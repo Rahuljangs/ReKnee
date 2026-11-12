@@ -47,7 +47,7 @@ export async function createServer(options:ServerOptions) {
     app.log.error({errorType:error instanceof Error?error.name:'Unknown'},'Request failed');
     return reply.code(500).send({error:{code:'REQUEST_FAILED',message:'We could not finish this request. Your saved records are still available.'}});
   });
-  app.get('/health',async()=>({status:'ok',mode:'synthetic-preview',provider:options.provider,version:'0.2.0',capabilities:{webSearch:true,researchSources:'Europe PMC and public reference sources',broadWebSearch:!!process.env.BRAVE_SEARCH_API_KEY,streaming:true,conversations:true,personalReminders:true,community:'private-preview',push:false,clinicalReview:false}}));
+  app.get('/health',async()=>({status:'ok',mode:'synthetic-preview',provider:options.provider,version:'0.3.0',capabilities:{webSearch:true,researchSources:'Europe PMC and public reference sources',broadWebSearch:!!process.env.BRAVE_SEARCH_API_KEY,streaming:true,savedActionReceipts:true,interruptedActionRecovery:true,conversations:true,personalReminders:true,community:'private-preview',push:false,clinicalReview:false}}));
   app.post('/v1/demo-session',{config:{rateLimit:{max:10,timeWindow:'1 minute',keyGenerator:(req:FastifyRequest)=>req.ip}}},async req=>{
     const body=z.object({accessCode:z.string().max(200).optional()}).parse(req.body??{});
     if(options.accessCode && !equalSecret(body.accessCode??'',options.accessCode))throw new DomainError(403,'ACCESS_CODE_REQUIRED','Enter the private preview access code.');

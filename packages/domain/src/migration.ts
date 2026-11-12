@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS rk_audit (
   data jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS rk_audit_user_idx ON rk_audit(user_id,created_at);
+CREATE INDEX IF NOT EXISTS rk_audit_chat_source_idx ON rk_audit(user_id,source_message_id,created_at) WHERE origin='chat' AND source_message_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS rk_operations (
   user_id uuid NOT NULL REFERENCES rk_users(id) ON DELETE CASCADE, operation_id uuid NOT NULL,
   fingerprint text NOT NULL, response jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
@@ -125,4 +126,5 @@ DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM rk_schema_migrations WHERE version=4) TH
  SELECT user_id,id,'task',task_id,activity_date,'',jsonb_build_object('id',id,'targetType','task','targetId',task_id,'localDate',activity_date,'timezone',COALESCE(timezone,'UTC'),'completed',(data->>'completed')::boolean,'note',COALESCE(data->>'note',''),'createdAt',data->>'createdAt','updatedAt',data->>'createdAt') FROM history WHERE recency=1 ON CONFLICT(user_id,target_type,target_id,local_date,slot) DO NOTHING;
  INSERT INTO rk_schema_migrations(version) VALUES(4);
  END IF; END $$;
+INSERT INTO rk_schema_migrations(version) VALUES(5) ON CONFLICT DO NOTHING;
 `;

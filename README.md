@@ -2,7 +2,7 @@
 
 A phone-first ACL recovery companion. This build is a **private synthetic-data preview**, not a clinical product or a replacement for a prescribed recovery plan.
 
-The Expo app targets Android, iOS and a browser preview. A TypeScript backend owns authenticated records, shared memory, agent tools and durable reminders. Hive hosts model inference. No provider key belongs in the phone application. The v0.2 private preview is deployed, with local and cloud verification complete.
+The Expo app targets Android, iOS and a browser preview. A TypeScript backend owns authenticated records, shared memory, agent tools and durable reminders. Hive hosts model inference. No provider key belongs in the phone application. The v0.3 reliability release is deployed and verified, including real conversation regressions and saved-action recovery. Details are in `STATUS.md`.
 
 ## Run locally
 
@@ -47,12 +47,13 @@ pnpm test
 pnpm build:web
 ```
 
-The final full workspace typecheck and all 94 automated tests passed. Domain tests use a disposable schema; API tests create and remove their own synthetic sessions. Current web and Android/iOS JavaScript exports passed. Native binaries and physical-device behavior remain unverified. See `docs/BUILD_STATUS.md` for the exact scope.
+The final full workspace typecheck and all 120 automated tests passed. Domain tests use a disposable schema; API tests create and remove their own synthetic sessions. Current web and Android/iOS JavaScript exports passed. Native binaries and physical-device behavior remain unverified. See `docs/BUILD_STATUS.md` for the exact scope.
 
 ## Important behavior
 
 - UI and AI use the same validated command service. New conversations retain shared recovery memory while keeping separate message histories. Conversations and replies can be bookmarked.
-- A response is durable after completion is saved. Chat attempts persist an attempted marker before opening transport; interrupted attempts restored after a crash require an explicit retry, using the same message and conversation IDs.
+- Saved-action cards link to committed records. Personal tasks appear on Today and open directly in My Recovery.
+- Tool planning remains private; the final answer streams after action outcomes are known. A response is durable after completion is saved. Chat attempts persist an attempted marker before opening transport; interrupted attempts restored after a crash require an explicit retry, using the same message and conversation IDs. If actions committed before interruption, retry recovers those outcomes without rerunning the model or silently executing unfinished actions.
 - A resolved concern means the user reports resolution, not verified healing.
 - Learning and user-defined personal plans can activate directly. Exercise, nutrition, supplement and general tracking records describe user choices, not certified medical benefit. Explicit clinician-routine records remain pending review.
 - Activity logs reference a plan revision. Material task edits get new task IDs so old completion cannot silently carry over.
@@ -65,8 +66,8 @@ The final full workspace typecheck and all 94 automated tests passed. Domain tes
 
 ## Deployment
 
-The existing private preview is live at [ReeKnee preview](https://reeknee.129-154-239-50.sslip.io). Read the access code from `/Users/jangs/.config/reeknee/preview-access-code`; its value is not stored in this repository. The v0.2 release is deployed and verified.
+The existing private preview is live at [ReeKnee preview](https://reeknee.129-154-239-50.sslip.io). Read the access code from `/Users/jangs/.config/reeknee/preview-access-code`; its value is not stored in this repository. The v0.3 release is deployed and verified.
 
 The preview uses the existing Oracle ARM VM, a dedicated unprivileged service account, private PostgreSQL, separate API/worker services and its own Caddy route. Source staging is `/srv/codeg/projects/reeknee`; runtime releases are under `/opt/reeknee/releases`, selected through `/opt/reeknee/current`. Credentials are outside both source trees in `/etc/reeknee`.
 
-The v0.2 release passed live HTTPS streaming/research, reply replay, conversation/bookmark, reminder delivery, progress, export and browser checks. All ten pre-upgrade messages were verified unchanged, while `codeg`, `hive-gateway` and Caddy remained active. Encrypted backups before and after migration were restored successfully. See `docs/OPERATIONS.md` and `docs/BUILD_STATUS.md` for evidence and release gates.
+The v0.3 release passed live HTTPS streaming/research, reply replay, conversation/bookmark, reminder delivery, progress, export and browser checks. The exact timer → contextual task → repeated task flow saved one reminder and one task; both opened correctly and survived reload. All 25 pre-upgrade message/plan/reminder records were verified unchanged, while `codeg`, `hive-gateway` and Caddy remained active. Encrypted backups before and after migration were restored successfully. See `docs/OPERATIONS.md` and `docs/BUILD_STATUS.md` for evidence and release gates.

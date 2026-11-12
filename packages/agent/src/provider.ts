@@ -28,7 +28,7 @@ export interface ProviderMessage { role: 'system' | 'user' | 'assistant' | 'tool
 export interface ToolDefinition { type: 'function'; function: { name: string; description: string; parameters: Record<string, unknown> } }
 export interface Usage { promptTokens: number; completionTokens: number; totalTokens: number }
 export interface Completion { content: string; toolCalls: ToolCall[]; usage?: Usage; reasoningContent?: string }
-export interface CompletionRequest { messages: ProviderMessage[]; tools: ToolDefinition[]; signal?: AbortSignal; onDelta?:(text:string)=>void }
+export interface CompletionRequest { messages: ProviderMessage[]; tools: ToolDefinition[]; signal?: AbortSignal; onDelta?:(text:string)=>void;requiredTool?:string }
 export interface Provider { complete(request: CompletionRequest): Promise<Completion> }
 export interface HiveOptions { apiKey: string; model?: string; reasoningEffort?: ReasoningEffort; baseUrl?: string; fetch?: typeof globalThis.fetch; timeoutMs?: number; maxOutputTokens?: number; stream?: boolean; maxRequestsPerSecond?: number; maxQueueWaitMs?: number }
 
@@ -181,7 +181,7 @@ export function createHiveProvider(options: HiveOptions): Provider {
           body: JSON.stringify({
             model, messages: request.messages, stream: options.stream !== false,
             reasoning_effort: reasoningEffort, max_completion_tokens: maxOutputTokens,
-            ...(request.tools.length ? { tools: request.tools, tool_choice: 'auto' } : {}),
+            ...(request.tools.length ? { tools: request.tools, tool_choice: request.requiredTool?{type:'function',function:{name:request.requiredTool}}:'auto' } : {}),
           }),
         });
         if (!response.ok) {

@@ -45,7 +45,7 @@ def main():
 
     try:
         health = request('/health')
-        assert health['version'] == '0.2.0' and health['provider'] == 'hive'
+        assert health['version'] == '0.3.0' and health['provider'] == 'hive'
         request('/v1/snapshot', expected=401)
         session = request('/v1/demo-session', 'POST', {'accessCode': args.access_code_file.read_text().strip()})
         token = session['token']

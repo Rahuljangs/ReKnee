@@ -15,7 +15,8 @@ const event=(delta:unknown)=>new TextEncoder().encode(`data: ${JSON.stringify({c
 test('real SSE reaches the run callback before provider completion; reasoning and split suggestions never leak',async()=>{
   const store=memoryStore();let controller!:ReadableStreamDefaultController<Uint8Array>,finished=false;
   let seeFirst!:()=>void;const first=new Promise<void>(resolve=>{seeFirst=resolve;});const deltas:string[]=[];
-  const agent=createAgent({provider:'hive',apiKey:'synthetic',maxRequestsPerSecond:5,fetch:async()=>new Response(new ReadableStream<Uint8Array>({start(c){controller=c;c.enqueue(event({reasoning_content:'PRIVATE REASONING MUST STAY HIDDEN'}));c.enqueue(event({content:'Hello, I’m here with you.'}));}}),{headers:{'content-type':'text/event-stream'}})});
+  let calls=0;
+  const agent=createAgent({provider:'hive',apiKey:'synthetic',maxRequestsPerSecond:5,fetch:async()=>++calls===1?new Response(JSON.stringify({choices:[{message:{content:'READY'}}]}),{headers:{'content-type':'application/json'}}):new Response(new ReadableStream<Uint8Array>({start(c){controller=c;c.enqueue(event({reasoning_content:'PRIVATE REASONING MUST STAY HIDDEN'}));c.enqueue(event({content:'Hello, I’m here with you.'}));}}),{headers:{'content-type':'text/event-stream'}})});
   const running=agent.run(store.input('Hello'),store.tools,{onDelta:delta=>{deltas.push(delta);seeFirst();}}).then(result=>{finished=true;return result;});
   await Promise.race([first,new Promise((_,reject)=>setTimeout(()=>reject(new Error('No incremental delta')),3000))]);
   assert.equal(finished,false);assert.equal(deltas.join(''),'Hello, I’m here with you.');
@@ -23,7 +24,8 @@ test('real SSE reaches the run callback before provider completion; reasoning an
   controller.enqueue(new TextEncoder().encode('data: [DONE]\n\n'));controller.close();
   const result=await running;
   assert.deepEqual(result.suggestions,['Talk about my day','Create a personal plan']);
-  assert.equal(result.content,'Hello, I’m here with you.');
+  assert.equal(result.content.trim(),'Hello, I’m here with you.');
+  assert.equal(result.content,deltas.join(''));
   assert.doesNotMatch(deltas.join(''),/suggestions|PRIVATE|Talk about/);
 });
 
@@ -41,7 +43,7 @@ test('factual research uses a minimized topic and only actually retrieved citati
   const store=memoryStore();let query='';
   const source={id:'src-retrieved',title:'Seed composition study',url:'https://europepmc.org/article/MED/123',publisher:'Example Journal',snippet:'A laboratory composition study.',evidenceType:'scholarly' as const,retrievedAt:store.state.serverTime};
   const agent=createAgent({provider:'hive',apiKey:'synthetic',stream:false,maxRequestsPerSecond:5,researchAdapter:async value=>{query=value;return {sources:[source],documents:[{source,text:source.snippet,publicationTypes:['Journal Article'],limitation:'Laboratory study, no human ACL outcomes.'}],status:'ok',query:value,searched:['Europe PMC'],limitations:['No community posts retrieved.']} satisfies ResearchResult;},fetch:async(_url,init)=>{
-    const body=JSON.parse(String(init?.body));assert.ok(body.messages.some((item:{content:string})=>item.content.includes('LIVE RESEARCH FOR THIS TURN')));
+    const body=JSON.parse(String(init?.body));assert.ok(body.messages.some((item:{content:string})=>item.content.includes('LIVE RESEARCH')));
     return new Response(JSON.stringify({choices:[{message:{content:'The retrieved study describes composition, not human ligament healing. [source:src-retrieved] [source:made-up]\n<suggestions>["Compare human and laboratory evidence"]</suggestions>'}}]}),{headers:{'content-type':'application/json'}});
   }});
   const result=await agent.run(store.input('My name is Alice, email alice@example.com. Do muskmelon seeds help my ligament?'),store.tools);

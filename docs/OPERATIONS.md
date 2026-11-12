@@ -1,16 +1,16 @@
 # Private preview operations
 
-The existing preview is at [ReeKnee](https://reeknee.129-154-239-50.sslip.io). v0.2 is deployed; local tests, exports and live cloud checks passed. Preserve the URL and private access code. The local code file is `/Users/jangs/.config/reeknee/preview-access-code`; do not copy its contents into source, logs, screenshots or documentation.
+The existing preview is at [ReeKnee](https://reeknee.129-154-239-50.sslip.io). v0.3 is deployed; local tests, exports, exact conversational regressions and live cloud checks passed. Preserve the URL and private access code. The local code file is `/Users/jangs/.config/reeknee/preview-access-code`; do not copy its contents into source, logs, screenshots or documentation.
 
 ## Services and paths
 
-- `reeknee-api.service` serves the API and exported web app on loopback port 3100. `reeknee-worker.service` runs durable concern/personal reminder processing through pg-boss. Both run as the unprivileged `reeknee` user and use private PostgreSQL. v0.2 serves SSE chat and community routes; remote verification passed.
+- `reeknee-api.service` serves the API and exported web app on loopback port 3100. `reeknee-worker.service` runs durable concern/personal reminder processing through pg-boss. Both run as the unprivileged `reeknee` user and use private PostgreSQL. v0.3 serves SSE chat with committed action receipts and interrupted-turn recovery, plus community routes; remote verification passed.
 - Source staging: `/srv/codeg/projects/reeknee`. Runtime releases: `/opt/reeknee/releases`. Active release link: `/opt/reeknee/current`. Service-writable directory: `/var/lib/reeknee`.
 - Runtime configuration: `/etc/reeknee/preview.env`. Hive key file: `/etc/reeknee/hive-key`. These remain outside source and release trees.
 - Caddy fragment: `/etc/caddy/reeknee.caddy`, imported by the existing configuration and proxying to `127.0.0.1:3100`.
 - Templates/bootstrap are in `infrastructure/`. The existing Node runtime is `/opt/codeg-hive/node-v22.23.4-linux-arm64/bin`. Preserve the unrelated `codeg`, `hive-gateway` and Caddy services.
 
-Restart only ReeKnee's API/worker when required. The previous release passed restart-persistence checks for sessions, concerns and follow-ups. v0.2 migrations add tables and backfill conversations/history; local migration tests passed, and remote preservation must be checked after deployment.
+Restart only ReeKnee's API/worker when required. The previous release passed restart-persistence checks for sessions, concerns and follow-ups. Migrations 1–5 are installed; local migration tests and remote record-preservation checks passed. Repeat preservation checks for future upgrades.
 
 The previous release used about 107 MB API and 79 MB worker, approximately 178 MiB combined, with 6,157 MiB available RAM and 34 GiB remaining disk. These historical observations are not v0.2 capacity guarantees.
 
@@ -20,9 +20,9 @@ Only the server uses the Hive key. Provider keys, database credentials and previ
 
 Community aliases are separate from recovery profiles. The agent can read community content only on explicit request and cannot publish it. Only user-submitted posts/comments are shared; private chats, plans and concerns are not automatically added.
 
-## Verified pre-migration backup
+## Historical v0.2 pre-migration backup
 
-The latest verified pre-upgrade off-VM backup is `/Users/jangs/.config/reeknee/backups/20261112T182058-b23a2d5f.pgdump.aesgcm`, encrypted with AES-256-GCM. Its separate local key file is `/Users/jangs/.config/reeknee/backup-encryption-key`. Keep the key private and available for recovery; the encrypted backup cannot be recovered without it.
+The historical v0.2 pre-upgrade off-VM backup is `/Users/jangs/.config/reeknee/backups/20261112T182058-b23a2d5f.pgdump.aesgcm`, encrypted with AES-256-GCM. Its separate local key file is `/Users/jangs/.config/reeknee/backup-encryption-key`. Keep the key private and available for recovery; the encrypted backup cannot be recovered without it.
 
 A disposable local restore verified 14 public tables from the old schema before v0.2 migration. This is a pre-upgrade recovery point, not a restore test of the new conversations/reminders/community schema. Automated scheduling, retention, monitored failures and recurring restore drills are not configured or claimed.
 
@@ -46,12 +46,12 @@ Both decisions accept `post` or `comment` and record a private audit. There is n
 
 Run `pnpm build:web`, then `python3 infrastructure/package-preview.py /private/tmp/reeknee-preview-release.tar.gz`. The packager preserves the complete Expo export, including nested font assets, excludes external dependency directories and scans for configured private credentials. Stage credentials separately from the archive.
 
-The final full workspace typecheck and all 94 automated tests passed, including interrupted-chat recovery, history migration and cross-timezone check-ins. Current web and Android/iOS JavaScript exports passed; the web bundle is `index-c75951373062ebd196488ac17cb84c3b.js`. Local desktop/390-pixel flows and live Hive research/personal-reminder turns passed. v0.2 cloud deployment, migration preservation, asset equality, live streaming/research, scheduled reminders and final remote UI QA passed. All ten pre-upgrade messages retained their original content, roles and timestamps.
+The final full workspace typecheck and all 120 automated tests passed. Web and Android/iOS JavaScript exports passed; the web bundle is `index-35e40f74dece7b996417758e86d5c62a.js`. Local and deployed 390px flows passed. The exact apple timer/task/reuse sequence, partial-save recovery, source-backed research, scheduled delivery, progress and export were verified. All 25 pre-upgrade message/plan/reminder records retained identical fingerprints. Migrations 1–5 are installed; already-current startup skips DDL to avoid blocking live requests.
 
 Delivery remains in-app only. The calendar displays contributions in the account timezone; streaks count logged completion days, not adherence or automatic rest-day credit. Reminder check-ins retain their original local date and configured timezone; cross-zone display projection does not rewrite those records. Voice playback uses available OS voices/rate settings, with no guaranteed neural voice. Native binaries, physical-device behavior, clinical readiness and provider data agreements remain outstanding. See `BUILD_STATUS.md` for the full record.
 
 ## Current recovery point
 
-The post-migration backup is `/Users/jangs/.config/reeknee/backups/20261112T184119-01df5b47.pgdump.aesgcm`. It restored successfully with 26 public tables using the same separate encryption key described above. Both the pre-upgrade and new recovery points remain private on this Mac. Backups are manual; automatic scheduling and retention are not configured.
+The current post-release backup is `/Users/jangs/.config/reeknee/backups/20261112T213332-32e1ec6b.pgdump.aesgcm`, created after cloud QA cleanup. It restored successfully with 26 public tables. The v0.3 pre-upgrade backup is `/Users/jangs/.config/reeknee/backups/20261112T194212-6a6c6d4a.pgdump.aesgcm`, also restore-verified. These recovery points and the separate encryption key remain private on this Mac. Backups are manual; automatic scheduling and retention are not configured.
 
-`infrastructure/smoke-preview.py` creates and deletes one isolated synthetic account, makes one live AI research call, checks streaming/replay and schedules one private in-app reminder. It publishes no community content. Run it deliberately because it consumes the configured AI provider quota. The deployed API and worker together used about 181 MiB at the final check; this is not a concurrency guarantee.
+`infrastructure/smoke-preview.py` creates and deletes one isolated synthetic account, makes one live AI research call, checks streaming/replay and schedules one private in-app reminder. It publishes no community content. Run it deliberately because it consumes the configured AI provider quota. The deployed v0.3 API and worker together used about 187 MiB at the final check; this is not a concurrency guarantee.

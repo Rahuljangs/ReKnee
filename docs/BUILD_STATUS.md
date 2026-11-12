@@ -1,6 +1,37 @@
 # Build verification
 
-This file separates completed checks from pending work. ReeKnee v0.2 remains a private synthetic-data preview.
+This file separates completed checks from pending work. ReeKnee remains a private synthetic-data preview.
+
+## v0.3 reliability update
+
+The reported Morning apple record was confirmed on the deployed database: one personal plan, version 1, with a committed `plan.create` audit entry. No reminder had been created by that conversation. The record was hidden by Today prioritizing the seeded learning plan and links opening Recovery's tracking tab.
+
+Implemented changes:
+
+- Chat includes server-authored saved-action receipts with links to the actual record. Today prioritizes personal tasks; plan/reminder links select and highlight the correct Recovery section. Failed/interrupted turns refresh canonical state. Idle foreground sessions refresh records without another model call.
+- Intent follows bounded user requests within the same conversation. Tool planning is private; only the final grounded response streams after command outcomes are known. Existing committed targets are identified by server receipts.
+- Atomic chat completion returns its canonical snapshot. Successful command results survive a later read failure. A partial turn's audit journal is recovered without rerunning mutations; exact retry does not silently resume unconfirmed remaining work. No old plan is recreated to fix visibility.
+- Fault injection covers partial commits, retry with changed remaining-work order, disconnect after commit, failed attempts without writes, stale versions and cross-conversation message conflicts. The six integration faults and three additional API receipt/stream/recovery tests passed locally before deployment.
+
+Live evaluation is deliberately separate from unit coverage. The first 12-turn pass exposed semantic duplicate creation, missing authorization for “nudge”, incomplete multi-time continuations, contradictory final acknowledgement and trailing whitespace changes after streaming. The targeted rerun verified repeat-habit reuse, nudge scheduling, missing-time clarification and the 08:00/20:00 continuation. The final three-turn rerun verified the exact apple reminder → “can u create a task” → “task” sequence, with one task and one reminder, accurate acknowledgement and no duplicate. All streamed final text in the reruns matched persisted text exactly. The original failed cases remain documented rather than being counted as passes.
+
+Final local verification for v0.3:
+
+- Final review regressions also cover quantity-sensitive habit reuse, negated progress commands, truthful partial failures and distinguishing next-delivery dates from creation/edit/history dates. All four original probes now pass without provider calls.
+- Full workspace typecheck passed; all 120 tests passed (42 agent, 30 domain, 14 knowledge, 15 API, 19 mobile). A new startup regression verifies that already-applied migrations do not take DDL locks against live reads; migration 5 adds a scoped chat-source audit index. This fixes a reproduced session-creation deadlock during concurrent service startup.
+- The live integration runs used 22 synthetic user turns / 65 provider requests across discovery, targeted regression and final mini sequences. Two same-message replays made no provider calls. All owned schemas were removed. Six additional manual browser turns checked reminder creation, task creation, reschedule, pause and record navigation.
+- Manual desktop/390px checks verified reload persistence, history/bookmarks, exact-record highlighting, Today visibility, task completion correction without duplicate check-ins, and current schedule labels. Browser animation warnings were fixed. Images are in the ignored `artifacts/qa/v03-*.jpg` directory.
+- Web export is `index-35e40f74dece7b996417758e86d5c62a.js`. Android and iOS Hermes/JavaScript exports passed into a separate artifact directory. Native binaries and physical devices remain unverified.
+- The pre-upgrade encrypted backup `20261112T194212-6a6c6d4a.pgdump.aesgcm` restored successfully with 26 public tables. Twenty-five deployed messages/plans/reminders were fingerprinted before upgrade; deployment preservation is checked separately.
+
+Run the reproducible integration harness against loopback PostgreSQL only:
+
+```sh
+pnpm --filter @reeknee/api exec tsx scripts/regression-companion.ts --faults
+HIVE_API_KEY_FILE=/path/to/private/key pnpm --filter @reeknee/api exec tsx scripts/regression-companion.ts --live --targeted --max-live-turns 7
+```
+
+Both modes own and remove a unique schema. No community content is published. Default invocation is a dry run. Live mode consumes the configured provider account; reports contain synthetic conversation data, not credentials.
 
 ## Implemented in v0.2
 
@@ -13,7 +44,7 @@ This file separates completed checks from pending work. ReeKnee v0.2 remains a p
 - Community channels, separate alias/rules opt-in, posts, comments, reactions, owner controls, reporting and blocking. Only explicit submissions are shared. Reports hide content pending operator review. The agent can read peer content on explicit request but cannot post. Moderation has an operator CLI/private audit and no HTTP administration route.
 - Mobile/browser flows, durable retry queue, session-scoped caches, editable dictation and selectable OS voice/rate settings. Native encryption/speech integrations exist but are not device-validated. No neural voice is guaranteed.
 
-## Completed local verification
+## Completed local verification for v0.2
 
 - The final full-workspace typecheck and all 94 automated tests passed: 26 agent, 29 domain, 14 knowledge, 12 API and 13 mobile.
 - PostgreSQL tests cover isolation, concurrent deduplication, stale versions, plan history, source validation, chat leases, restart persistence, deletion, conversation migration, bookmarks and titles. Tests use a disposable local schema.
@@ -45,6 +76,17 @@ This file separates completed checks from pending work. ReeKnee v0.2 remains a p
 - Final cloud browser checks passed on desktop and 390 pixels with fonts, AI status, initial suggestions/history, device voice selection, reminders, calendar and Community. No new browser errors/warnings; the user’s existing browser session was not changed.
 - Post-migration AES-256-GCM backup `/Users/jangs/.config/reeknee/backups/20261112T184119-01df5b47.pgdump.aesgcm` restored successfully with 26 public tables. The disposable restore database was removed.
 - At the final resource check, API service memory (systemd MemoryCurrent) was 114,982,912 bytes and worker 74,301,440 bytes (about 181 MiB combined); VM available memory was 6,103 MiB and disk free 34 GiB. These are point-in-time observations, not capacity/load-test results.
+
+## Completed v0.3 cloud verification
+
+- Activated the verified ARM release at the same HTTPS URL with migrations 1–5. All 25 previous message/plan/reminder records retained identical fingerprints. The reported Morning apple plan remains intact; no replacement was created in the user's account.
+- HTML (1,195 bytes), JavaScript (786,722 bytes) and the Ionicons font (389,724 bytes) matched the local export exactly. Every packaged source file matched the frozen tested workspace at activation.
+- The live research smoke emitted 18 genuine final-text segments, first at 20.79 seconds and completed at 22.95 seconds, with four source cards. Exact message-ID replay returned saved output. These are observed single-request timings, not a latency promise.
+- Conversation/bookmark persistence, suggestions, personal routines, private community reading, scheduled in-app reminder delivery, progress and export passed. No community content was published. The isolated smoke account was deleted.
+- Final manual cloud QA used precisely the reported “can u add a timer to eat apple evry morning at 9 am” → “can u create a task” → “task” sequence. It saved one 09:00 Asia/Kolkata reminder and one task, then reused the task. Both receipt links opened/highlighted actual records; Today and reload preserved both. The next occurrence was correctly shown as 13 November 2026 at 09:00, without an incorrect relative-day label.
+- At 390 pixels there was no horizontal overflow and no browser console warning/error. Only the disposable browser QA account was deleted; the user's existing browser session remained untouched. Cloud screenshots are in `artifacts/qa/v03-cloud-*.jpg` (ignored development artifacts).
+- The post-cleanup backup `20261112T213332-32e1ec6b.pgdump.aesgcm` restored successfully with 26 public tables. Temporary deployment SSH access was removed after verification; owned local development servers were stopped.
+- Existing Codeg, Hive gateway and Caddy services remained active. API memory was 118,358,016 bytes and worker memory 77,778,944 bytes (about 187 MiB together), with 6,098 MiB available RAM and 34 GiB free disk. These are observations, not load-test capacity guarantees.
 
 ## Release gates before real patient use
 

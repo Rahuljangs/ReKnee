@@ -20,6 +20,18 @@ async function account() {
 }
 function command<T extends Omit<Command,'operationId'>>(value:T):Command {return {operationId:randomUUID(),...value} as Command;}
 const isError=(code:string,status?:number)=>(error:unknown)=>error instanceof DomainError&&error.code===code&&(status===undefined||error.status===status);
+
+test('starting another service on a current schema does not acquire DDL locks against live reads',async()=>{
+  const client=await store.pool.connect();let timeout:ReturnType<typeof setTimeout>|undefined;
+  let pending:Promise<void>|undefined;
+  try{
+    await client.query('BEGIN');await client.query('LOCK TABLE rk_activity_logs IN ACCESS SHARE MODE');
+    pending=store.migrate();
+    await Promise.race([pending,new Promise<never>((_,reject)=>{timeout=setTimeout(()=>reject(new Error('Current-schema startup unexpectedly waited for a DDL lock')),1000);})]);
+  }finally{
+    if(timeout)clearTimeout(timeout);await client.query('ROLLBACK');client.release();await pending;
+  }
+});
 async function concern(userId:string):Promise<Concern> {
   const result=await store.execute(userId,command({type:'concern.create',payload:{title:'A reported concern',details:'User reports discomfort; cause is unknown.',side:'left',bodyRegion:'knee'}}));
   return result.snapshot.concerns.find(item=>item.id===result.entityId)!;
@@ -311,6 +323,8 @@ test('community comments, reactions, blocks and reports enforce visibility witho
 test('additive migration backfills legacy conversation/history once without changing existing content',async()=>{
   const {userId}=await account();const messageId=randomUUID();await store.appendMessage(userId,{id:messageId,role:'user',content:'Legacy history remains intact.',createdAt:new Date().toISOString()});
   await store.pool.query("UPDATE rk_messages SET conversation_id=NULL,data=data-'conversationId' WHERE user_id=$1 AND id=$2",[userId,messageId]);
+  // Simulate an installation before conversation migration, only in this suite's owned schema.
+  await store.pool.query('DELETE FROM rk_schema_migrations WHERE version=3');
   await store.migrate();const snapshot=await store.getSnapshot(userId);assert.equal(snapshot.messages[0]!.content,'Legacy history remains intact.');assert.equal(snapshot.messages[0]!.conversationId,snapshot.defaultConversationId);
   await store.migrate();assert.equal((await store.getSnapshot(userId)).conversations.length,1);
 });

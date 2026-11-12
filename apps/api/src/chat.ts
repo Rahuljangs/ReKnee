@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { createHash, randomUUID } from 'node:crypto';
-import { chatRequestSchema, commandSchema, type ChatResponse, type Command, type CommandDraft, type SourceCitation } from '@reeknee/contracts';
-import { DomainError, type Store } from '@reeknee/domain';
+import { chatRequestSchema, commandSchema, type AgentResult, type ChatResponse, type Command, type CommandDraft, type SourceCitation, type SavedAction } from '@reeknee/contracts';
+import { DomainError, savedAction, describeCommittedChange, type Store } from '@reeknee/domain';
 import { AgentError, createAgent } from '@reeknee/agent';
 
 type Agent = ReturnType<typeof createAgent>;
@@ -34,7 +34,7 @@ export function registerChatRoutes(app:FastifyInstance,{store,agent,provider,act
     const prior=await store.getChatTurn(userId,body.messageId);
     if(prior) {
       const checked=await store.beginChatTurn(userId,body);
-      if(checked.status==='completed')return {completed:{...checked.response,snapshot:await store.getSnapshot(userId),replayed:true}};
+      if(checked.status==='completed')return {completed:{...checked.response,replayed:true}};
     }
     if(activeTurns>=5)throw new DomainError(429,'AI_BUSY','The companion is busy. Please try again in a moment.');
     if(busyUsers.has(userId))throw new DomainError(409,'TURN_BUSY','Please let your current message finish before sending another.');
@@ -43,7 +43,7 @@ export function registerChatRoutes(app:FastifyInstance,{store,agent,provider,act
     const release=()=>{if(!released){released=true;activeTurns--;busyUsers.delete(userId);}};
     try {
       const turn=await store.beginChatTurn(userId,body);
-      if(turn.status==='completed'){release();return {completed:{...turn.response,snapshot:await store.getSnapshot(userId),replayed:true}};}
+      if(turn.status==='completed'){release();return {completed:{...turn.response,replayed:true}};}
       if(turn.status==='busy')throw new DomainError(409,'TURN_BUSY','This message is still being processed.');
       return {claimed:{userId,body,turn,release}};
     }catch(error){release();throw error;}
@@ -51,24 +51,46 @@ export function registerChatRoutes(app:FastifyInstance,{store,agent,provider,act
   type Claimed=NonNullable<Awaited<ReturnType<typeof prepare>>['claimed']>;
   async function run(claimed:Claimed,callbacks:{signal?:AbortSignal;onDelta?:(text:string)=>void;onStatus?:(status:{phase:string;label:string;tool?:string})=>void}={}) {
     const {userId,body,turn,release}=claimed;
+    const conversationId=body.conversationId??turn.snapshot.defaultConversationId;
+    let latestSnapshot=turn.snapshot,streamed='',mutationIndex=0;
+    const actions:SavedAction[]=[],changes:string[]=[];
+    const stream=(text:string)=>{streamed+=text;callbacks.onDelta?.(text);};
+    async function finish(result:AgentResult) {
+      const uniqueActions=[...new Map(actions.map(a=>[`${a.type}:${a.id}`,a])).values()];
+      const response:ChatResponse={message:{id:randomUUID(),role:'assistant',content:result.content,resourceIds:result.resourceIds,
+        conversationId,sources:safeSources(result.sources),suggestions:(result.suggestions??[]).filter(s=>typeof s==='string'&&s.trim()).map(s=>s.trim().slice(0,180)).slice(0,4),actions:uniqueActions,
+        createdAt:new Date().toISOString()},snapshot:latestSnapshot,provider,replayed:false};
+      // The committed completion includes its canonical snapshot. A later failed read
+      // must never turn a successful transaction into an apparent failed save.
+      return store.finishChatTurn(userId,body.messageId,response,turn.leaseId);
+    }
+    async function recover(earlierAttempt:boolean) {
+      const note=`${earlierAttempt?'Your earlier attempt saved these changes before the reply was interrupted:':'The reply was interrupted. These changes were saved:'}\n\n${[...new Set(changes)].map(c=>`• ${c}`).join('\n')}\n\nI have not confirmed any other requested changes. Open the saved items below to check them; tell me what you would like to do next.`;
+      if(!streamed)callbacks.onStatus?.({phase:'writing',label:'Showing saved changes…'});
+      stream((streamed?'\n\n':'')+note);
+      return finish({content:streamed,resourceIds:[],sources:[],suggestions:[]});
+    }
     try {
-      let mutationIndex=0;
-      const conversationId=body.conversationId??turn.snapshot.defaultConversationId;
+      const recovered=await store.getCommittedChatActions(userId,body.messageId);
+      if(recovered.changes.length){actions.push(...recovered.actions);changes.push(...recovered.changes);return await recover(true);}
       const result=await agent.run({messageId:body.messageId,content:body.content,snapshot:turn.snapshot,conversationId},{
-        getSnapshot:()=>store.getSnapshot(userId),
+        getSnapshot:async()=>{latestSnapshot=await store.getSnapshot(userId);return latestSnapshot;},
         getCommunity:input=>input.postId?store.getCommunityThread(userId,input.postId):store.getCommunityFeed(userId,input.channel,20),
         execute:async(draft:CommandDraft)=>{
           const command=commandSchema.parse({...draft,operationId:actionId(body.messageId,mutationIndex++),sourceMessageId:body.messageId}) as Command;
-          return store.execute(userId,command,'chat',turn.leaseId);
+          const committed=await store.execute(userId,command,'chat',turn.leaseId);
+          latestSnapshot=committed.snapshot;
+          const receipt=savedAction(command,committed);if(receipt)actions.push(receipt);
+          changes.push(describeCommittedChange(command,committed));
+          return committed;
         }
-      },callbacks);
-      const response:ChatResponse={message:{id:randomUUID(),role:'assistant',content:result.content,resourceIds:result.resourceIds,
-        conversationId,sources:safeSources(result.sources),suggestions:(result.suggestions??[]).filter(s=>typeof s==='string'&&s.trim()).map(s=>s.trim().slice(0,180)).slice(0,4),
-        createdAt:new Date().toISOString()},snapshot:await store.getSnapshot(userId),provider,replayed:false};
-      await store.finishChatTurn(userId,body.messageId,response,turn.leaseId);
-      return (await store.getChatTurn(userId,body.messageId))??response;
+      },{...callbacks,onDelta:stream});
+      return await finish(result);
     }catch(error){
-      await store.failChatTurn(userId,body.messageId,turn.leaseId);
+      if(changes.length){
+        try{return await recover(false);}catch{/* The journal remains available to a later retry. */}
+      }
+      try{await store.failChatTurn(userId,body.messageId,turn.leaseId);}catch{/* Do not hide the original failure if the database is unavailable. */}
       app.log.warn({errorType:error instanceof Error?error.name:'Unknown'},'Companion unavailable');
       throw error;
     }finally{release();}

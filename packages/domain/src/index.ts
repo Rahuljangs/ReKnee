@@ -7,6 +7,9 @@ import { defaultPreferences, demoProfile, resources } from './seed.ts';
 import {DomainError} from './errors.ts';
 import {buildProgress,localDate,nextReminderOccurrence} from './recurrence.ts';
 import {createCommunityService} from './community.ts';
+import {savedAction,describeCommittedChange} from './receipts.ts';
+import type {SavedAction,CommandDraft} from '@reeknee/contracts';
+export {savedAction,describeCommittedChange} from './receipts.ts';
 export {DomainError} from './errors.ts';
 export {nextReminderOccurrence,localTimeInstant,buildProgress} from './recurrence.ts';
 export type ChatTurnClaim = {status:'claimed';snapshot:Snapshot;leaseId:string}|{status:'completed';response:ChatResponse}|{status:'busy'};
@@ -22,8 +25,9 @@ export interface Store {
   execute(userId:string,command:Command,origin?:'ui'|'chat',leaseId?:string):Promise<CommandResult>;
   appendMessage(userId:string,message:Message):Promise<void>;
   getChatTurn(userId:string,messageId:string):Promise<ChatResponse|null>;
+  getCommittedChatActions(userId:string,messageId:string):Promise<{actions:SavedAction[];changes:string[]}>;
   beginChatTurn(userId:string,request:ChatRequest):Promise<ChatTurnClaim>;
-  finishChatTurn(userId:string,messageId:string,response:ChatResponse,leaseId?:string):Promise<void>;
+  finishChatTurn(userId:string,messageId:string,response:ChatResponse,leaseId?:string):Promise<ChatResponse>;
   failChatTurn(userId:string,messageId:string,leaseId?:string):Promise<void>;
   processDueFollowups(now?:Date):Promise<FollowupProcessingResult>;
   processDueReminders(now?:Date):Promise<FollowupProcessingResult>;
@@ -166,7 +170,15 @@ export function createStore(databaseUrl:string):Store {
     ...createCommunityService(pool,(userId,fn)=>transaction(userId,client=>fn(client))),
     async migrate() {
       const client=await pool.connect();
-      try {await client.query('BEGIN');await client.query('SELECT pg_advisory_xact_lock(1784520231)');await client.query(initialMigration);await client.query('COMMIT');}
+      try {
+        await client.query('BEGIN');await client.query('SELECT pg_advisory_xact_lock(1784520231)');
+        const exists=(await client.query<{name:string|null}>("SELECT to_regclass('rk_schema_migrations')::text AS name")).rows[0]?.name;
+        const versions=exists?(await client.query<{version:number}>('SELECT version FROM rk_schema_migrations')).rows.map(row=>row.version):[];
+        // API and worker both start here. Repeating ALTER/CREATE on a current
+        // schema can deadlock with live requests even when every clause is IF NOT EXISTS.
+        if(![1,2,3,4,5].every(version=>versions.includes(version)))await client.query(initialMigration);
+        await client.query('COMMIT');
+      }
       catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
     },
     async createDemoSession() {
@@ -358,6 +370,22 @@ export function createStore(databaseUrl:string):Store {
       if(!uuidPattern.test(messageId)) return null;
       return transaction(userId,async client=>{const result=await client.query<ChatRow>('SELECT response,status FROM rk_chat_turns WHERE user_id=$1 AND message_id=$2',[userId,messageId]);const response=result.rows[0]?.status==='completed'?result.rows[0].response:null;return response?{...response,message:await get<Message>(client,'rk_messages',userId,response.message.id),snapshot:await snapshot(client,userId)}:null;});
     },
+    async getCommittedChatActions(userId,messageId) {
+      return transaction(userId,async client=>{
+        // Audit and command records commit in the same transaction as each mutation.
+        // Only this user's exact source message can recover a partial turn.
+        const rows=await client.query<{action:CommandDraft['type'];entity_id:string|null;data:{payload:Record<string,unknown>}}>(
+          "SELECT action,entity_id,data FROM rk_audit WHERE user_id=$1 AND source_message_id=$2 AND origin='chat' AND data ? 'operationId' ORDER BY created_at,id",[userId,messageId]);
+        if(!rows.rowCount)return {actions:[],changes:[]};
+        const current=await snapshot(client,userId),actions:SavedAction[]=[],changes:string[]=[];
+        for(const row of rows.rows){
+          const command={type:row.action,payload:row.data.payload},result={snapshot:current,duplicate:true,entityId:row.entity_id??undefined};
+          const receipt=savedAction(command,result);if(receipt)actions.push(receipt);
+          changes.push(describeCommittedChange(command,result));
+        }
+        return {actions,changes};
+      });
+    },
     async beginChatTurn(userId,input) {
       const parsed=chatRequestSchema.safeParse(input);if(!parsed.success) throw new DomainError(422,'INVALID_MESSAGE','The chat request is invalid.');
       const request=parsed.data;
@@ -386,10 +414,10 @@ export function createStore(databaseUrl:string):Store {
       });
     },
     async finishChatTurn(userId,messageId,response,leaseId) {
-      await transaction(userId,async client=>{
+      return transaction(userId,async client=>{
         const found=await client.query<ChatRow>('SELECT * FROM rk_chat_turns WHERE user_id=$1 AND message_id=$2',[userId,messageId]);
         const turn=found.rows[0];if(!turn) notFound('Chat turn');
-        if(turn.status==='completed') return;
+        if(turn.status==='completed'&&turn.response) return {...turn.response,message:await get<Message>(client,'rk_messages',userId,turn.response.message.id),snapshot:await snapshot(client,userId)};
         if(!leaseId||turn.status!=='running'||turn.lease_id!==leaseId||turn.lease_expires_at.getTime()<=Date.now()) throw new DomainError(409,'CHAT_LEASE_LOST','This chat generation is no longer current.');
         if(response.message.role!=='assistant') throw new DomainError(422,'INVALID_MESSAGE','Chat completion requires an assistant message.');
         const source=await get<Message>(client,'rk_messages',userId,messageId);
@@ -398,6 +426,7 @@ export function createStore(databaseUrl:string):Store {
         await audit(client,userId,'chat.finish','chat',response.message.id,{provider:response.provider},messageId);
         const completed={...response,message,replayed:false,snapshot:await snapshot(client,userId)};
         await client.query('UPDATE rk_chat_turns SET status=\'completed\',response=$3,updated_at=now() WHERE user_id=$1 AND message_id=$2',[userId,messageId,json(completed)]);
+        return completed;
       });
     },
     async failChatTurn(userId,messageId,leaseId) {
