@@ -42,6 +42,7 @@ const subjects:string[]=[];
 const revoked=new Set<string>();
 let remoteDeleteFails=false;
 const auth:AccountAuth={
+  issuer,
   verify:async value=>{if(!value.startsWith('user_test')||revoked.has(value))throw new DomainError(401,'UNAUTHORIZED','Sign in again.');return {subject:value,sessionId:value};},
   revokeSession:async sid=>{revoked.add(sid);},
   deleteUser:async()=>{if(remoteDeleteFails)throw new Error('Provider unavailable');}

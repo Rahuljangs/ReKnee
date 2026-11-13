@@ -1,65 +1,80 @@
 # Private preview operations
 
-The existing preview is at [ReeKnee](https://reeknee.129-154-239-50.sslip.io). v0.3 is deployed; local tests, exports, exact conversational regressions and live cloud checks passed. Preserve the URL and private access code. The local code file is `/Users/jangs/.config/reeknee/preview-access-code`; do not copy its contents into source, logs, screenshots or documentation.
+Updated 13 November 2026. ReeKnee v0.5 uses Firebase accounts at the existing [application URL](https://reeknee.129-154-239-50.sslip.io). [Public information, privacy, support and deletion pages](https://reeknee.web.app) use free Firebase Hosting. This is still a private preview; authentication activation does not establish clinical readiness or store approval.
+
+The patched release is `/opt/reeknee/releases/20261113T130133Z`, serving web bundle `index-19c84555f7a6c1edf119cafea2a78c07.js`. API, worker, Codeg, Hive gateway and Caddy were all active at the deployment check. Final browser OAuth/account-flow evidence belongs in `BUILD_STATUS.md`; do not infer it from a healthy process.
 
 ## Services and paths
 
-- `reeknee-api.service` serves the API and exported web app on loopback port 3100. `reeknee-worker.service` runs durable concern/personal reminder processing through pg-boss. Both run as the unprivileged `reeknee` user and use private PostgreSQL. v0.3 serves SSE chat with committed action receipts and interrupted-turn recovery, plus community routes; remote verification passed.
+- `reeknee-api.service` serves the API and exported web app on loopback port 3100. `reeknee-worker.service` runs durable concern/personal reminder processing and queued provider deletion. Both run as the unprivileged `reeknee` user and use private PostgreSQL.
 - Source staging: `/srv/codeg/projects/reeknee`. Runtime releases: `/opt/reeknee/releases`. Active release link: `/opt/reeknee/current`. Service-writable directory: `/var/lib/reeknee`.
-- Runtime configuration: `/etc/reeknee/preview.env`. Hive key file: `/etc/reeknee/hive-key`. These remain outside source and release trees.
-- Caddy fragment: `/etc/caddy/reeknee.caddy`, imported by the existing configuration and proxying to `127.0.0.1:3100`.
-- Templates/bootstrap are in `infrastructure/`. The existing Node runtime is `/opt/codeg-hive/node-v22.23.4-linux-arm64/bin`. Preserve the unrelated `codeg`, `hive-gateway` and Caddy services.
+- Runtime configuration: `/etc/reeknee/preview.env` (the historical filename remains). Hive key: `/etc/reeknee/hive-key`. Firebase Admin credential: `/etc/reeknee/firebase-service-account.json`. Credentials remain outside source/release trees with restricted ownership and permissions.
+- Caddy fragment: `/etc/caddy/reeknee.caddy`, proxying to `127.0.0.1:3100`. The Node runtime is `/opt/codeg-hive/node-v22.23.4-linux-arm64/bin`.
+- Restart only ReeKnee services when deploying this app. Preserve unrelated Codeg, Hive gateway and Caddy configuration.
 
-Restart only ReeKnee's API/worker when required. The previous release passed restart-persistence checks for sessions, concerns and follow-ups. Migrations 1–5 are installed; local migration tests and remote record-preservation checks passed. Repeat preservation checks for future upgrades.
+Source migrations are additive. Check the applied migration set and record fingerprints before/after each upgrade; historical v0.3/v0.4 checks preserved all 25 previously recorded messages/plans/reminders. A successful migration is not permission to overwrite the live database for a restore test.
 
-The previous release used about 107 MB API and 79 MB worker, approximately 178 MiB combined, with 6,157 MiB available RAM and 34 GiB remaining disk. These historical observations are not v0.2 capacity guarantees.
+## Identity, credentials and account deletion
 
-## Credential and data boundary
+Use `AUTH_MODE=firebase`, project `reeknee`, the private Admin credential file, exact permitted HTTPS origins and the configured provider allowlist. Client `EXPO_PUBLIC_*` values contain only the public Firebase configuration, OAuth client IDs and API URL. Server Hive/Admin keys, database credentials, signing keys, legacy preview tokens and operator backups never belong in these variables or ordinary logs. See [authentication](AUTHENTICATION.md).
 
-Only the server uses the Hive key. Provider keys, database credentials and preview codes must not enter `EXPO_PUBLIC_*` variables, mobile bundles, source control or ordinary logs. Brave has no configured key; Europe PMC and bounded public-reference discovery can still run. Send general research topics, not personal records or transcripts. Real patient data remains out of scope pending applicable agreements and clinical readiness.
+The old preview access code remains private at `~/.config/reeknee/preview-access-code`. In Firebase mode it is not a way to create a new anonymous account. Existing preview data can be explicitly imported; bounded legacy review/export/sync requires both a verified account and possession of that preview token. Historical Clerk credentials remain inactive, outside the release; do not activate them as a fallback for a Firebase outage.
 
-Community aliases are separate from recovery profiles. The agent can read community content only on explicit request and cannot publish it. Only user-submitted posts/comments are shared; private chats, plans and concerns are not automatically added.
+`DELETE /v1/account` verifies the signed-in Firebase identity, including self-deletion before email verification/bootstrap. It removes local account records, writes deletion records/tombstones, and queues provider deletion when necessary. A provider outage must not allow stale credentials to recreate erased recovery records. Normal mobile sign-out is local Firebase sign-out plus scoped cache/notification cleanup; the server logout endpoint revokes Firebase refresh tokens across devices and is not used silently for a local sign-out.
 
-## Historical v0.2 pre-migration backup
+Deleting directly in Firebase Console does not itself erase PostgreSQL recovery records. Use the supported account deletion route and the documented operator reconciliation process. A disconnected device may still contain cached data until it reconnects; no remote-wipe promise is made.
 
-The historical v0.2 pre-upgrade off-VM backup is `/Users/jangs/.config/reeknee/backups/20261112T182058-b23a2d5f.pgdump.aesgcm`, encrypted with AES-256-GCM. Its separate local key file is `/Users/jangs/.config/reeknee/backup-encryption-key`. Keep the key private and available for recovery; the encrypted backup cannot be recovered without it.
+## AI processing and review
 
-A disposable local restore verified 14 public tables from the old schema before v0.2 migration. This is a pre-upgrade recovery point, not a restore test of the new conversations/reminders/community schema. Automated scheduling, retention, monitored failures and recurring restore drills are not configured or claimed.
+Real-account chat requires versioned AI-sharing consent. `POST /v1/consents/ai` persists acceptance/withdrawal for version `2026-11-13`. Withdrawal blocks further generation; journals and personal routines remain usable. The consent names Hive and relevant recovery context. It does not replace provider data agreements, clinical review or a finalized privacy notice.
 
-`infrastructure/backup-preview.py` creates an encrypted backup and disposable restore check by default. `--restore-check <encrypted-backup-file>` checks an existing backup. Never restore over the live preview database as a verification step. Consult the helper's arguments and credential setup before running it.
+Persistent usage budgets apply to new provider attempts: defaults are 30 turns/user/day, 300 turns globally/day and three attempts/message. Environment variables `AI_DAILY_USER_TURN_LIMIT`, `AI_DAILY_GLOBAL_TURN_LIMIT`, and `AI_MAX_ATTEMPTS_PER_MESSAGE` control them. UTC-day accounting and completed-turn replay are server-owned. These limits are not subscriptions or spending guarantees for every possible provider cost.
 
-## Community moderation
-
-Reports immediately hide the target post/comment pending review. Users can change only their own content and can block other members. The operator CLI is `apps/api/scripts/moderate-community.ts`; it requires `DATABASE_URL` explicitly set for the intended environment and does not choose a default database.
-
-Run with `pnpm exec tsx` and one of these argument forms:
+Assistant response reports use a dedicated operator CLI, with `DATABASE_URL` explicitly set for the intended environment:
 
 ```text
-apps/api/scripts/moderate-community.ts list
-apps/api/scripts/moderate-community.ts approve post <id> <reason>
-apps/api/scripts/moderate-community.ts remove comment <id> <reason>
+apps/api/scripts/review-ai-reports.ts list
+apps/api/scripts/review-ai-reports.ts inspect <report-id>
+apps/api/scripts/review-ai-reports.ts review <report-id> acknowledged|action_taken|dismissed <note>
 ```
 
-Both decisions accept `post` or `comment` and record a private audit. There is no HTTP administrator route or agent moderation tool. Pending items/report reasons are sensitive operator output and must not be published. A working CLI does not imply a staffed moderation service.
+Run with `pnpm exec tsx`. Listing avoids private response text; inspection includes sensitive user/report content and must stay in the operator environment. There is no public administration endpoint or agent reporting tool. A saved report does not notify a clinician or provide emergency support; staffing and response standards remain an operational responsibility.
 
-## Packaging and current verification
+Community reports immediately hide the target pending review. The separate CLI `apps/api/scripts/moderate-community.ts` supports `list`, `approve post|comment <id> <reason>` and `remove post|comment <id> <reason>`. Only explicitly submitted public content is shared; private recovery context is never automatically posted. Both review systems require an actual operator process before public rollout.
 
-Run `pnpm build:web`, then `python3 infrastructure/package-preview.py /private/tmp/reeknee-preview-release.tar.gz`. The packager preserves the complete Expo export, including nested font assets, excludes external dependency directories and scans for configured private credentials. Stage credentials separately from the archive.
+## Reminder delivery boundary
 
-The final full workspace typecheck and all 120 automated tests passed. Web and Android/iOS JavaScript exports passed; the web bundle is `index-35e40f74dece7b996417758e86d5c62a.js`. Local and deployed 390px flows passed. The exact apple timer/task/reuse sequence, partial-save recovery, source-backed research, scheduled delivery, progress and export were verified. All 25 pre-upgrade message/plan/reminder records retained identical fingerprints. Migrations 1–5 are installed; already-current startup skips DDL to avoid blocking live requests.
+The server worker maintains the in-app inbox. `GET /v1/device-reminders/schedule` additionally projects canonical personal reminders into at most 60 UTC occurrences over 14 days, accounting for recurrence, quiet hours and completed slots. If capped, `validUntil` marks the exclusive coverage boundary of the first omitted occurrence.
 
-Delivery remains in-app only. The calendar displays contributions in the account timezone; streaks count logged completion days, not adherence or automatic rest-day credit. Reminder check-ins retain their original local date and configured timezone; cross-zone display projection does not rewrite those records. Voice playback uses available OS voices/rate settings, with no guaranteed neural voice. Native binaries, physical-device behavior, clinical readiness and provider data agreements remain outstanding. See `BUILD_STATUS.md` for the full record.
+The native app implements opt-in local OS scheduling, generic lock-screen text, cancellation before schedule edits/logout/deletion, and account-bound reconciliation. Device permission is requested only after a user chooses it. Browser delivery remains in-app only. This is not APNs/FCM remote push: no server can instantly change an offline phone's existing schedule. Open/sync refreshes the bounded schedule; actual closed-app delivery, time-zone travel and OS battery behavior still require native-device verification. See [mobile checks](../apps/mobile/README.md).
 
-## Current recovery point
+## Packaging and rollback
 
-The current post-release backup is `/Users/jangs/.config/reeknee/backups/20261113T095608-d270ec79.pgdump.aesgcm`, created after v0.4 cloud QA cleanup. It restored successfully with 27 public tables. The v0.3 post-release backup remains preserved at `/Users/jangs/.config/reeknee/backups/20261112T213332-32e1ec6b.pgdump.aesgcm`. The v0.3 pre-upgrade backup is `/Users/jangs/.config/reeknee/backups/20261112T194212-6a6c6d4a.pgdump.aesgcm`, also restore-verified. These recovery points and the separate encryption key remain private on this Mac. Backups are manual; automatic scheduling and retention are not configured.
+Export the web app with explicit Firebase public configuration, then run:
 
-`infrastructure/smoke-preview.py` creates and deletes one isolated synthetic account, makes one live AI research call, checks streaming/replay and schedules one private in-app reminder. It publishes no community content. Run it deliberately because it consumes the configured AI provider quota. The deployed v0.3 API and worker together used about 187 MiB at the final check; this is not a concurrency guarantee.
+```sh
+pnpm build:web
+python3 infrastructure/package-preview.py /private/tmp/reeknee-preview-release.tar.gz
+```
 
-## Clerk authentication staging (2026-11-13)
+The complete Expo export must be preserved, including nested font paths and the Google button asset. The packager excludes external dependencies and checks configured private credentials. Credentials are staged separately. A web export does not update an existing native binary; Firebase public-config or native-plugin changes need the appropriate fresh build.
 
-Production Clerk resources and integration code are prepared, but account sign-in remains disabled because FAPI/Account Portal/email DNS is unverified. Keep `AUTH_MODE=preview` and `EXPO_PUBLIC_AUTH_MODE=preview` until activation verification succeeds. The server has a private `/etc/reeknee/clerk-secret-key` and dormant `/etc/reeknee/clerk-pending.env` (root:reeknee, 0640). The latter is not loaded by any service. Local credential files are owner-only under `~/.config/reeknee/clerk/`; no secret belongs in a release archive.
+Before replacing the active release, capture a verified encrypted backup and deletion journal, record the current release/config, apply migrations and confirm health, authentication mode, static assets, existing records and worker behavior. Rollback must preserve the latest deletion journal and provider tombstones. Do not reopen an old restored database without deletion-aware reconciliation.
 
-The pre-authentication-upgrade encrypted backup is `/Users/jangs/.config/reeknee/backups/20261113T095016-ddf14401.pgdump.aesgcm`; restoration verified 26 public tables. Follow `AUTHENTICATION.md` for issuer/origin configuration, explicit preview import, webhook verification, provider deletion retries and native prerequisites.
+The integrated workspace run passed 202 tests before seven final mobile auth regressions; four additional native-privacy regressions bring suite inventory to 218, and all 48 mobile tests were rerun successfully. Web and separate Android/iOS Hermes exports passed. Native signed artifacts and physical-device results are tracked separately; none are implied by those exports.
 
-The v0.4 preview release is `/opt/reeknee/releases/20261113T095501Z`. Migrations 1–7 are installed; the existing 25 message/plan/reminder records were fingerprint-verified unchanged. Cloud auth/create/save/reload/export/delete and HTML/JavaScript/font byte matching passed. API and worker together used about 209 MiB at verification; no concurrency capacity claim is made.
+## Managed backups and recovery
+
+The managed runner is installed at `~/.local/share/reeknee-backup` with its three reviewed scripts. `~/Library/LaunchAgents/com.reeknee.managed-backup.plist` is loaded for 03:20 local time. It uses `/Users/jangs/.local/share/oci-free-claimer/venv/bin/python` and an explicit `/opt/homebrew/bin` Docker PATH. A real launchd kickstart exited successfully in 7.1 seconds: 33 tables restored and deletion-scrubbed, zero expired managed backups pruned, and no pending ingress cleanup. The next unattended 03:20 run has not yet been observed.
+
+Latest verified managed backup: `~/.config/reeknee/backups/20261113T130044-c47351e5.pgdump.aesgcm`, with immutable expiry `2026-12-13T13:00:44Z`. Private status is in `backup-last-status.json`; the manifest is `managed-backups.json`; the encrypted deletion journal is `deletion-ledger.aesgcm`, all under `~/.config/reeknee`. The AES key remains separate and private. Do not print these files' contents.
+
+The runner borrows an existing exact owned-target `/32` ingress rule without removing it, or creates and later removes only its own journaled matching rule. In the verified run, network rules before/after were identical. Check `cleanupPending` after failures. Sleep, loss of connectivity, Docker failures or power loss can delay backup/prune/cleanup; installed scheduling is not a continuous-availability guarantee.
+
+Only backups registered by the managed helper receive its 30-day expiry/pruning policy. Historical backups remain untouched. The last historical v0.4 backup is `20261113T095608-d270ec79.pgdump.aesgcm` (27 tables); earlier v0.3 recovery points remain preserved. Do not present the managed expiry as automatically applying to those files.
+
+Follow [the managed backup policy](../infrastructure/BACKUP_POLICY.md) for exact commands and retention rules. Its tests include 12 policy/database checks and 15 runner checks. Restore tests run only in disposable local databases, never over the VM. Migration-13 deletion coverage and provider namespaces are verified; old dumps outside that coverage fail closed. The latest off-VM deletion journal can still lag newly accepted deletions. Keep restored traffic closed until that gap is reconciled; this is not zero-loss disaster recovery.
+
+## Native and public release scope
+
+The free Expo account/workspace/project exists and the mobile config is linked by stable public IDs. CLI/public environment configuration and Android signing-certificate registration are complete; replacement build completion and installed-device evidence remain TODOs. No legal entity, paid membership, store submission or subscription was created. Use [mobile build notes](../apps/mobile/README.md) for EAS prerequisites, and [launch readiness](LAUNCH_READINESS.md) for outstanding clinical, legal, support, identity and store requirements.

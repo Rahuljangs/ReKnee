@@ -1,8 +1,8 @@
 # ReeKnee
 
-A phone-first ACL recovery companion. This build is a **private synthetic-data preview**, not a clinical product or a replacement for a prescribed recovery plan.
+A phone-first ACL recovery companion. Version 0.5 adds Firebase accounts and native build preparation. It remains a **private preview using synthetic recovery data for verification**, not a clinical release or a replacement for a prescribed recovery plan.
 
-The Expo app targets Android, iOS and a browser preview. A TypeScript backend owns authenticated records, shared memory, agent tools and durable reminders. Hive hosts model inference. No provider key belongs in the phone application. The v0.4 authentication foundation adds Clerk production integration while the existing private preview remains active. Production sign-in awaits an owned domain and DNS verification. Details are in `STATUS.md` and `docs/AUTHENTICATION.md`.
+The Expo app targets Android, iOS and a browser preview. A TypeScript backend owns authenticated records, shared memory, agent tools and durable reminders. Hive hosts model inference. No provider key belongs in the phone application. Firebase Authentication uses the project’s free provided domains; a purchased domain is not required for this setup. Clerk is historical, inactive integration code. Deployment and live-login results are recorded separately in `STATUS.md` and `docs/AUTHENTICATION.md`.
 
 ## Run locally
 
@@ -24,7 +24,9 @@ The API defaults to `http://127.0.0.1:3100`. The web development app runs on por
 
 ## Authentication
 
-`AUTH_MODE=preview` and `EXPO_PUBLIC_AUTH_MODE=preview` preserve the current private preview. Clerk mode requires verified production configuration and live keys; it never falls back to a development Clerk instance. Existing preview records can be explicitly imported after sign-in, with account isolation and safe retry. Production email sign-in, webhook delivery and physical-device auth remain unverified. Follow `docs/AUTHENTICATION.md` before activation.
+`AUTH_MODE=firebase` and `EXPO_PUBLIC_AUTH_MODE=firebase` select Firebase accounts. Server credentials stay outside the repository; only Firebase public client configuration and OAuth client IDs enter the app. Google and verified email/password flows are implemented on web/Android. iOS currently offers email/password; Google/Apple remain gated until Apple provider and signing prerequisites are met. Blank onboarding, explicit preview import, account-scoped caches, deletion and session-bound token refresh are implemented.
+
+`preview` remains an explicit development mode. It does not silently activate when Firebase configuration is missing. Existing preview records can be reviewed or explicitly imported after verified sign-in. Follow [authentication setup](docs/AUTHENTICATION.md) and [mobile build notes](apps/mobile/README.md); a passing JavaScript export does not prove native login or installed-device behavior.
 
 ## AI modes
 
@@ -51,7 +53,7 @@ pnpm test
 pnpm build:web
 ```
 
-The full workspace typecheck and 156 automated tests pass across the current package suites. Domain tests use a disposable schema; API tests create and remove their own synthetic sessions. Current web and Android/iOS JavaScript exports passed. Native binaries and physical-device behavior remain unverified. See `docs/BUILD_STATUS.md` for the exact scope.
+The latest mobile typecheck and all **48 mobile tests** pass, including auth-boundary, interrupted-chat and device-schedule regressions. Firebase-configured web and Android/iOS Hermes exports passed. The integrated workspace run passed 202 tests before the last seven mobile regressions; four subsequent native-privacy regressions bring the resulting package inventory to 218, with the final 48-test mobile suite rerun separately. Live checks and exact revision scope are recorded in [build status](docs/BUILD_STATUS.md). Native binary artifacts and physical-device checks must be recorded separately.
 
 ## Important behavior
 
@@ -61,17 +63,19 @@ The full workspace typecheck and 156 automated tests pass across the current pac
 - A resolved concern means the user reports resolution, not verified healing.
 - Learning and user-defined personal plans can activate directly. Exercise, nutrition, supplement and general tracking records describe user choices, not certified medical benefit. Explicit clinician-routine records remain pending review.
 - Activity logs reference a plan revision. Material task edits get new task IDs so old completion cannot silently carry over.
-- Independent or plan-linked reminders support local times, weekdays and timezones. Explicitly enabling a personal reminder is consent for that routine; the separate concern preference governs concern check-ins. Both respect quiet hours. Delivery is in-app only; APNs/FCM push is not implemented.
+- Independent or plan-linked reminders support local times, weekdays and timezones. Explicitly enabling a personal reminder is consent for that routine; the separate concern preference governs concern check-ins. Both respect quiet hours. The server still delivers an in-app inbox. The mobile app additionally implements opt-in local OS notifications for saved personal reminders: at most 60 occurrences over a rolling 14-day horizon, refreshed when the app opens/syncs. Their text is generic; account changes and pending schedule edits cancel local alarms. OS delivery remains device-unverified. This is not remote APNs/FCM push or an always-running phone agent.
 - The calendar displays contributions in the account timezone and counts logged entries and consecutive calendar days with completed check-ins. It does not measure adherence or automatically credit rest days.
 - Research distinguishes scholarly, clinical, general and community sources. Related papers are not proof of a specific food or graft-healing claim. A request conditioned on evidence does not authorize a habit when the claim remains unsupported; a later explicit personal choice can be tracked without endorsing it.
 - Community requires a separate public alias and consent. Only explicitly submitted posts/comments are shared. Reports hide content pending operator review. The agent can read community content on explicit request and cannot automatically post or share health records.
 - Dictation fills an editable draft and never sends automatically. Recognition may use the device/browser vendor's servers unless on-device recognition is available and selected. Read-aloud uses available OS voices and a selectable speaking rate; no particular neural voice is guaranteed.
-- Browser preview data is synthetic and session-scoped. Native sensitive caching requires SQLCipher and fails closed if encryption is unavailable.
+- Recovery caches in the browser are tab-scoped; Firebase owns its browser authentication persistence. Native sensitive caching and Firebase SDK persistence use SQLCipher with its key in secure storage. Native encryption still needs installed-device validation.
+- Real-account AI chat requires explicit, versioned permission to send messages and relevant recovery context to Hive. Permission can be withdrawn in Preferences. Assistant responses have a report button backed by an operator review queue; reporting is not urgent medical support.
+- Persistent user/global daily AI-turn limits bound new provider attempts. Completed replay does not spend another model turn. This is a usage safeguard, not a subscription or payment system.
 
-## Deployment
+## Deployment and release scope
 
-The existing private preview is live at [ReeKnee preview](https://reeknee.129-154-239-50.sslip.io). Read the access code from `/Users/jangs/.config/reeknee/preview-access-code`; its value is not stored in this repository. The v0.3 release is deployed and verified.
+The application keeps its existing [private preview URL](https://reeknee.129-154-239-50.sslip.io). Public information, draft privacy, support and deletion pages use [Firebase Hosting](https://reeknee.web.app). Public pages and account sign-in do not constitute store approval or permission for patient launch.
 
-The preview uses the existing Oracle ARM VM, a dedicated unprivileged service account, private PostgreSQL, separate API/worker services and its own Caddy route. Source staging is `/srv/codeg/projects/reeknee`; runtime releases are under `/opt/reeknee/releases`, selected through `/opt/reeknee/current`. Credentials are outside both source trees in `/etc/reeknee`.
+The existing Oracle ARM VM hosts private PostgreSQL, separate API/worker services and Caddy. Source staging is `/srv/codeg/projects/reeknee`; runtime releases are under `/opt/reeknee/releases`, selected by `/opt/reeknee/current`. Privileged credentials remain in `/etc/reeknee`. Read deployment evidence, rollback and backup procedures in [operations](docs/OPERATIONS.md).
 
-The v0.3 release passed live HTTPS streaming/research, reply replay, conversation/bookmark, reminder delivery, progress, export and browser checks. The exact timer → contextual task → repeated task flow saved one reminder and one task; both opened correctly and survived reload. All 25 pre-upgrade message/plan/reminder records were verified unchanged, while `codeg`, `hive-gateway` and Caddy remained active. Encrypted backups before and after migration were restored successfully. See `docs/OPERATIONS.md` and `docs/BUILD_STATUS.md` for evidence and release gates.
+EAS profiles, native identity, icons, splash and module configuration are prepared. Store submission, legal-entity setup, paid memberships and payments are outside this implementation. Signed build IDs and installed-device results remain explicit TODOs until verified; see [mobile readiness](apps/mobile/README.md) and [launch readiness](docs/LAUNCH_READINESS.md).

@@ -11,5 +11,10 @@ coverage/
 artifacts/
 *.pem
 *.key
+service-account.json
+firebase-service-account.json
+credentials.json
+*.jks
+*.keystore
 __pycache__/
 *.pyc

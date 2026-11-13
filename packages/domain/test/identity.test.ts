@@ -5,6 +5,8 @@ import {Pool} from 'pg';
 import {accountBootstrapSchema} from '@reeknee/contracts';
 import type {Command} from '@reeknee/contracts';
 import {createStore,DomainError} from '../src/index.ts';
+import {initialMigration,identityMigration} from '../src/migration.ts';
+import {demoProfile,defaultPreferences} from '../src/seed.ts';
 
 const base=process.env.DATABASE_URL??'postgresql://reeknee:local-development-only@127.0.0.1:15432/reeknee';
 const schema=`rk_identity_test_${randomUUID().replaceAll('-','')}`;
@@ -121,9 +123,12 @@ test('the claim-recovery migration upgrades an already initialized version-six i
   const upgradeSchema=`rk_identity_upgrade_${randomUUID().replaceAll('-','')}`,upgradeUrl=new URL(base);upgradeUrl.searchParams.set('options',`-c search_path=${upgradeSchema}`);const oldStore=createStore(upgradeUrl.toString());
   await bootstrap.query(`CREATE SCHEMA ${upgradeSchema}`);
   try{
-    await oldStore.migrate();const sub=subject(),account=await oldStore.getOrCreateClerkUser(sub);
-    await oldStore.pool.query('ALTER TABLE rk_clerk_identities DROP COLUMN claimed_preview_token_hash');await oldStore.pool.query('DELETE FROM rk_schema_migrations WHERE version=7');
-    await oldStore.migrate();assert.equal((await oldStore.getOrCreateClerkUser(sub)).userId,account.userId);assert.equal((await oldStore.pool.query('SELECT version FROM rk_schema_migrations WHERE version=7')).rowCount,1);
+    await oldStore.pool.query(initialMigration);await oldStore.pool.query(identityMigration);const sub=subject(),userId=randomUUID(),conversationId=randomUUID(),stamp=new Date().toISOString();
+    await oldStore.pool.query('INSERT INTO rk_users(id,profile,preferences) VALUES($1,$2,$3)',[userId,JSON.stringify(demoProfile),JSON.stringify(defaultPreferences)]);
+    await oldStore.pool.query('INSERT INTO rk_conversations(user_id,id,is_default,version,data) VALUES($1,$2,true,1,$3)',[userId,conversationId,JSON.stringify({id:conversationId,title:'Recovery chat',version:1,archived:false,bookmarked:false,isDefault:true,createdAt:stamp,updatedAt:stamp})]);
+    await oldStore.pool.query('INSERT INTO rk_clerk_identities(subject,user_id) VALUES($1,$2)',[sub,userId]);
+    await oldStore.pool.query('ALTER TABLE rk_clerk_identities DROP COLUMN claimed_preview_token_hash');
+    await oldStore.migrate();assert.equal((await oldStore.getOrCreateClerkUser(sub)).userId,userId);assert.equal((await oldStore.pool.query('SELECT version FROM rk_schema_migrations WHERE version=7')).rowCount,1);
   }finally{await oldStore.close();await bootstrap.query(`DROP SCHEMA ${upgradeSchema} CASCADE`);}
 });
 test('current migration version does not reacquire identity-table DDL locks',async()=>{

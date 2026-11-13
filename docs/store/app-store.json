@@ -1,0 +1,17 @@
+{
+  "status": "draft_not_submitted",
+  "name": "ReeKnee: Recovery Companion",
+  "subtitle": "Questions, routines & progress",
+  "promotionalText": "Bring your recovery questions, personal routines and small wins into one thoughtful space. A little support, a day at a time.",
+  "description": "A little support. A day at a time.\n\nReeKnee is a space for recovery questions, personal routines and the details you do not want to carry alone. Built around the experience of ACL recovery, it helps you organize the information you choose to share.\n\n• Talk with an AI companion and explore educational explanations with linked references.\n• Keep separate conversations, bookmarks and shared personal context.\n• Create personal tasks, learning plans and recurring in-app reminders.\n• Log check-ins and view your contributions on a calendar.\n• Edit your saved records and export or delete your account.\n\nAI can make mistakes. This app is not a medical device and does not diagnose, treat, cure, or prevent any medical condition. Consult a qualified healthcare professional before making medical decisions or changing rehabilitation. ReeKnee does not provide emergency monitoring.\n\nAn account and internet connection are required for AI chat and account sync. Reminders currently appear inside the app; phone push notifications are not available. Calendar entries are not a clinical recovery score. Please review the privacy notice before sharing sensitive information.",
+  "keywords": "recovery,journal,routines,check-ins,education,personal plans,questions",
+  "suggestedPrimaryCategory": "Medical — confirm against released functionality",
+  "privacyUrl": "https://reeknee.web.app/privacy.html",
+  "supportUrl": "https://reeknee.web.app/support.html",
+  "marketingUrl": "https://reeknee.web.app/",
+  "copyright": null,
+  "reviewContact": null,
+  "reviewCredentials": null,
+  "reviewNotesDraft": "Provide a working synthetic reviewer account through App Store Connect, never in source control. Explain AI reference status, in-app-only reminders, account deletion and health-information limitations. If Google login is offered on iOS, confirm the equivalent privacy-preserving login required by guideline 4.8. Use screenshots from the exact signed build, without real patient records.",
+  "releaseGate": "Not publishable yet: legal entity/support/privacy/provider decisions, iOS login policy, Apple membership, signing and physical-device QA are outstanding. No Apple approval or native availability is claimed."
+}

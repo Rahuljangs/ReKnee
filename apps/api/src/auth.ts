@@ -3,7 +3,9 @@ import { DomainError } from '@reeknee/domain';
 
 export interface AccountIdentity { subject:string; sessionId:string }
 export interface AccountAuth {
-  verify(token:string,origin?:string):Promise<AccountIdentity>;
+  issuer:string;
+  provider?:'clerk'|'firebase';
+  verify(token:string,origin?:string,options?:{purpose?:'access'|'delete'}):Promise<AccountIdentity>;
   revokeSession(sessionId:string):Promise<void>;
   deleteUser(subject:string):Promise<void>;
 }
@@ -21,6 +23,7 @@ function statusOf(error:unknown) {return typeof error==='object'&&error&&'status
 /** Bearer-only auth: the app fetches a fresh Clerk token for every request. */
 export function createAccountAuth(config:ClerkConfig,client=createClerkClient({secretKey:config.secretKey,publishableKey:config.publishableKey,telemetry:{disabled:true}})):AccountAuth {
   return {
+    issuer:config.issuer,
     async verify(token,origin) {
       if(origin&&!config.authorizedParties.includes(origin))throw unauthorized();
       let claims;

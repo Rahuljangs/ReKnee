@@ -4,6 +4,7 @@ import type { Side } from '@reeknee/contracts';
 import { useStore } from '../state';
 import { c, s, serif } from '../theme';
 import { Button, Choices, Field, Icon } from './ui';
+import {PolicyLinks} from './PolicyLinks';
 import { QueueSheet } from './sheets';
 
 export function AccountOnboarding() {
@@ -30,6 +31,7 @@ export function AccountOnboarding() {
     <Button label={syncing ? 'Saving your space…' : 'Make this my space'} disabled={syncing || queue.length > 0} onPress={() => void save()}/>
     {queue.length>0&&<Button label="Review pending profile change" variant="soft" onPress={()=>setReview(true)}/>}
     {review&&<QueueSheet onClose={()=>setReview(false)}/>}
+    <PolicyLinks/>
     <Button label="Sign out" variant="ghost" disabled={syncing || queue.length > 0} onPress={() => void reset().catch(e => setNotice(e.message))}/>
   </View></ScrollView>;
 }

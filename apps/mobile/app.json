@@ -2,7 +2,7 @@
   "expo": {
     "name": "ReeKnee",
     "slug": "reeknee",
-    "version": "0.3.0",
+    "version": "0.5.0",
     "orientation": "portrait",
     "scheme": [
       "reeknee",
@@ -11,14 +11,16 @@
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "app.reeknee.companion"
+      "bundleIdentifier": "app.reeknee.companion",
+      "buildNumber": "1"
     },
     "android": {
       "package": "app.reeknee.companion",
       "adaptiveIcon": {
         "backgroundColor": "#F7F8F2"
       },
-      "allowBackup": false
+      "allowBackup": false,
+      "versionCode": 1
     },
     "web": {
       "bundler": "metro",
@@ -32,18 +34,18 @@
           "useSQLCipher": true
         }
       ],
-      "expo-secure-store",
+      [
+        "expo-secure-store",
+        {
+          "faceIDPermission": false,
+          "configureAndroidBackup": false
+        }
+      ],
       [
         "expo-speech-recognition",
         {
           "microphonePermission": "Allow ReeKnee to listen when you choose to dictate a message.",
           "speechRecognitionPermission": "Allow ReeKnee to turn your speech into an editable message."
-        }
-      ],
-      [
-        "@clerk/expo",
-        {
-          "appleSignIn": false
         }
       ]
     ],

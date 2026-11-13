@@ -1,0 +1,12 @@
+# Hive / Deploy text-LLM data terms
+
+Primary-source review: 13 November 2026. The existing integration still uses a Hive API endpoint. `thehive.ai` legal links currently redirect to Deploy, operated by Castle Global, Inc. This review cannot establish which negotiated agreement, if any, is attached to the current key.
+
+- The [general API FAQ](https://docs.thehive.ai/docs/frequently-asked-questions-faq) says customer data is normally retained for 14 days and retention can be adjusted by request, including no retention. The page mainly discusses moderation; it does not verify the effective setting for ReeKnee's DeepSeek text endpoint, prompt caching or operational logs.
+- [Current terms](https://deploy.com/terms-of-use), section 3.1 and AI Service Addendum 1.5, 3.1(5), 5.1: text generation and LLM APIs are covered; submitted-content rights include service improvement, the generative-content license is perpetual/irrevocable, and manual review is contemplated unless excluded in writing. These terms do not establish a no-training guarantee.
+- [Enterprise commitments](https://deploy.com/enterprise-commitments) advertise configurable retention, API/on-premises/custom-cloud options and support-assisted data deletion. They do not demonstrate that those controls are enabled on this account.
+- The [privacy policy](https://deploy.com/privacy), updated 23 October 2026, describes US operation and potential processing/storage in other countries. It is not an endpoint-specific data-processing agreement or a patient-data authorization.
+
+Before real health information is sent, obtain a written agreement/settings confirmation for the exact organization and endpoint: input/output/cache/log expiry, no model training or general service improvement on submitted content, no human review, processors and regions, security/incident terms, deletion support and any required health-data agreement. Confirm that any negotiated limitations override the general license and apply to all tool/planning/final calls, not only final replies. Request zero retention if appropriate; do not claim it is a switch already enabled. No sales email or paid plan has been requested by this review.
+
+If acceptable controls are unavailable, keep synthetic-data access or move to a provider/deployment with explicit suitable terms. Merely replacing the model name, consent screen, or UI privacy text does not change the provider's contract. This is an engineering launch gate, not legal approval.

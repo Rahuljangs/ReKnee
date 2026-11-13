@@ -1,0 +1,1 @@
+{"name":"@reeknee/public-site","private":true,"type":"module","scripts":{"test":"node --test test/*.test.mjs","typecheck":"node --check public/assets/account.js && node --check public/assets/site.js && node --check public/assets/deletion.js"}}

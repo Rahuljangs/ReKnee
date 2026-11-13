@@ -5,10 +5,12 @@ import { fetch as expoFetch } from 'expo/fetch';
 import { consumeEvents } from './stream';
 import {beginChatAttempt,recoverInterruptedChats} from './queueRecovery';
 import type { ChatResponse, Command, CommandDraft, CommandResult, SessionResponse, Snapshot } from '@reeknee/contracts';
+import {changesReminderSchedule} from './notificationSync';
+import {cancelDeviceReminders} from './localNotifications';
 import { readValue, writeValue } from './storage';
 import { createSessionFence, readSessionCache, type SessionCache } from './sessionScope';
 import { useAccountAuth } from './authContext';
-import { accountCacheKey, accountToken, clerkCacheId, accountViewIdentity, previewViewIdentity, canShowAccount, legacyBridgePath, type AccountSession, type PreviewSession } from './accountSession';
+import { accountCacheKey, accountToken, authenticatedAccountRequest, firebaseCacheId, accountViewIdentity, previewViewIdentity, canShowAccount, legacyBridgePath, type AccountSession, type PreviewSession } from './accountSession';
 
 type Session = AccountSession;
 type BootstrapResponse = { snapshot: Snapshot; migratedPreview?: boolean; existing: boolean };
@@ -29,7 +31,7 @@ async function request<T>(path: string, token?: string, body?: unknown, method?:
 }
 export interface ActiveTurn { id:string; conversationId:string; phase:string; label:string; text:string }
 export interface VoiceSettings { voiceId:string|null; rate:number }
-type Store = { screenIdentity:string; legacyReview:boolean; accountMode:'preview'|'clerk'; legacyPreview:LegacyPreview; migrationNeeded:boolean; openAccount:(importPreview?:boolean)=>Promise<void>; continuePreview:()=>Promise<void>; showSignIn:()=>void; activeConversationId:string|null; activeTurn:ActiveTurn|null; selectConversation:(id:string)=>Promise<void>; newConversation:()=>Promise<void>; api:<T>(path:string,body?:unknown,method?:string)=>Promise<T>; voiceSettings:VoiceSettings; saveVoiceSettings:(settings:VoiceSettings)=>Promise<void>; provider: 'demo'|'hive'|null; snapshot: Snapshot | null; queue: Queued[]; loading: boolean; syncing: boolean; online: boolean; error: string | null; toast: string | null; start: (code?: string) => Promise<void>; refresh: () => Promise<void>; run: (command: CommandDraft) => Promise<void>; chat: (text: string) => Promise<void>; discard: (id: string) => Promise<void>; retry: () => Promise<void>; retryItem: (id:string) => Promise<void>; dismiss: () => void; reset: () => Promise<void>; exportData: () => Promise<Snapshot>; deleteAccount: () => Promise<void> };
+type Store = { purgeDeletedAccountCache:(subject:string)=>Promise<void>; screenIdentity:string; legacyReview:boolean; accountMode:'preview'|'firebase'; legacyPreview:LegacyPreview; migrationNeeded:boolean; openAccount:(importPreview?:boolean)=>Promise<void>; continuePreview:()=>Promise<void>; showSignIn:()=>void; activeConversationId:string|null; activeTurn:ActiveTurn|null; selectConversation:(id:string)=>Promise<void>; newConversation:()=>Promise<void>; api:<T>(path:string,body?:unknown,method?:string)=>Promise<T>; voiceSettings:VoiceSettings; saveVoiceSettings:(settings:VoiceSettings)=>Promise<void>; provider: 'demo'|'hive'|null; snapshot: Snapshot | null; queue: Queued[]; loading: boolean; syncing: boolean; online: boolean; error: string | null; toast: string | null; start: (code?: string) => Promise<void>; refresh: () => Promise<void>; run: (command: CommandDraft) => Promise<void>; chat: (text: string) => Promise<void>; discard: (id: string) => Promise<void>; retry: () => Promise<void>; retryItem: (id:string) => Promise<void>; dismiss: () => void; reset: () => Promise<void>; exportData: () => Promise<Snapshot>; deleteAccount: () => Promise<void> };
 const Context = createContext<Store | null>(null);
 export function StoreProvider({ children }: { children: React.ReactNode }) {
   const auth=useAccountAuth(),authRef=useRef(auth);authRef.current=auth;
@@ -40,14 +42,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const tokenFor=useCallback((owner:Session,force=false)=>accountToken(owner,()=>authRef.current,force),[]);
   const authenticatedRequest=useCallback(async <T,>(owner:Session,path:string,body?:unknown,method?:string):Promise<T>=>{
     const identity=authRef.current;
-    const legacy=owner.kind!=='clerk'&&identity.configured;
+    const legacy=owner.kind!=='firebase'&&identity.configured;
     if(legacy&&!identity.userId)throw new Error('Sign in before reviewing your previous preview.');
-    const credentials:Session=legacy?{kind:'clerk',subject:identity.userId!,cacheId:clerkCacheId(identity.userId!)}:owner;
+    const credentials:Session=legacy?{kind:'firebase',subject:identity.userId!,cacheId:firebaseCacheId(identity.userId!)}:owner;
     const route=legacy?legacyBridgePath(path):path;
     const headers=legacy?{'X-ReeKnee-Preview-Token':(owner as PreviewSession).token}:undefined;
-    const token=await tokenFor(credentials);
-    try{return await request<T>(route,token,body,method,headers);}
-    catch(error){if(credentials.kind==='clerk'&&error instanceof RequestError&&error.status===401)return request<T>(route,await tokenFor(credentials,true),body,method,headers);throw error;}
+    return authenticatedAccountRequest(credentials,()=>authRef.current,token=>request<T>(route,token,body,method,headers),error=>error instanceof RequestError&&error.status===401);
   },[tokenFor]);
   const [activeConversationId,setActiveConversationId]=useState<string|null>(null); const [activeTurn,setActiveTurn]=useState<ActiveTurn|null>(null); const [voiceSettings,setVoiceSettings]=useState<VoiceSettings>({voiceId:null,rate:.9});
   const selectedConversation=useRef<string|null>(null), pendingConversationCreate=useRef<string|null>(null);
@@ -72,13 +72,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (!next.conversations?.some(conversation=>conversation.id===selectedConversation.current&&!conversation.archived)) { const selected=next.conversations?.find(conversation=>conversation.id===next.defaultConversationId&&!conversation.archived)?.id??next.conversations?.find(conversation=>!conversation.archived)?.id??next.defaultConversationId??null; selectedConversation.current=selected;setActiveConversationId(selected); }
     return fence.enqueue(scope, () => writeValue(accountCacheKey(owner,'snapshot'), { sessionId: owner.cacheId, value: next } satisfies SessionCache<Snapshot>));
   }, [fence]);
-  const purgeClerkCache=useCallback(async(owner:Session)=>{if(owner.kind==='clerk')await fence.cleanup(async()=>{await Promise.all(cacheFields.map(key=>writeValue(accountCacheKey(owner,key),null)));});},[fence]);
+  const purgeDeletedAccountCache=useCallback(async(subject:string)=>{const owner:Session={kind:'firebase',subject,cacheId:firebaseCacheId(subject)};await fence.cleanup(async()=>{await Promise.all([...cacheFields.map(key=>writeValue(accountCacheKey(owner,key),null)),writeValue(`${owner.cacheId}:bootstrapped`,null),writeValue(`device-reminders:firebase:${subject}`,null)]);});},[fence]);
+  const purgeFirebaseCache=useCallback(async(owner:Session)=>{if(owner.kind==='firebase')await purgeDeletedAccountCache(owner.subject);},[purgeDeletedAccountCache]);
   const clearLocal = useCallback(async (scope: number) => {
     if (!fence.current(scope)) return;
     const owner=session.current;
     session.current = null; queued.current = []; revision.current = -1;setVisibleOwner(null);
     setSnapshot(null); setQueue([]); setError(null); setToast(null); setActiveTurn(null);selectedConversation.current=null;setActiveConversationId(null);pendingConversationCreate.current=null;setVoiceSettings({voiceId:null,rate:.9});
-    if(owner)await fence.enqueue(scope, async () => { await Promise.all(cacheFields.map(key => writeValue(accountCacheKey(owner,key), null)));if(owner.kind!=='clerk')await writeValue('session',null); });
+    if(owner)await fence.enqueue(scope, async () => { await Promise.all(cacheFields.map(key => writeValue(accountCacheKey(owner,key), null)));if(owner.kind!=='firebase')await writeValue('session',null); });
   }, [fence]);
   const refresh = useCallback(async () => {
     const owner = session.current, scope = fence.capture();
@@ -99,7 +100,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     try {
       const send=async(force=false)=>expoFetch(`${apiBase}/v1/chat/stream`,{method:'POST',headers:{'Content-Type':'application/json',Accept:'text/event-stream',Authorization:`Bearer ${await tokenFor(owner,force)}`},body:JSON.stringify({messageId:item.id,content:item.content,conversationId}),signal:abort.signal});
       let response=await send();
-      if(response.status===401&&owner.kind==='clerk'&&fence.current(scope))response=await send(true);
+      if(response.status===401&&owner.kind==='firebase'&&fence.current(scope))response=await send(true);
       if(!response.ok){const data=await response.json().catch(()=>null);throw new RequestError(response.status,data?.error?.message??`Request failed (${response.status}).`,data?.error?.code);}
       if(!response.body)throw new Error('This connection does not support streaming.');
       await consumeEvents(response.body,frame=>{
@@ -123,7 +124,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       for (const item of [...queued.current]) {
         if (!fence.current(scope) || transitioning.current) break;
         if (item.status !== 'pending') continue;
-        if(owner.kind!=='clerk'&&authRef.current.configured&&item.kind==='chat')continue;
+        if(owner.kind!=='firebase'&&authRef.current.configured&&item.kind==='chat')continue;
         try {
           const result = item.kind === 'command'
             ? await authenticatedRequest<CommandResult>(owner,'/v1/commands', item.command)
@@ -179,7 +180,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const legacy=legacySession.current;
     if(importPreview&&(!legacy||legacyPreview.pendingCount>0)){setError('Return to your preview and sync or discard its pending edits before importing.');return;}
     const scope=fence.advance();transitioning.current=true;setLoading(true);setError(null);setMigrationNeeded(false);
-    const owner:Session={kind:'clerk',subject:identity.userId,cacheId:clerkCacheId(identity.userId)};
+    const owner:Session={kind:'firebase',subject:identity.userId,cacheId:firebaseCacheId(identity.userId)};
     session.current=owner;setVisibleOwner(accountViewIdentity(identity));revision.current=-1;setSnapshot(null);queued.current=[];setQueue([]);
     try{
       const result=await authenticatedRequest<BootstrapResponse>(owner,'/v1/account/bootstrap',importPreview?{legacyPreviewToken:legacy!.token,confirmLegacyImport:true}:{});
@@ -213,7 +214,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         if(!mounted||!fence.current(scope))return;
         setLegacyPreview({available:Boolean(saved?.token),pendingCount:oldQueue.length});
         if(auth.configured&&auth.userId&&!previewRequested){
-          const known=await readValue<boolean>(`${clerkCacheId(auth.userId)}:bootstrapped`);
+          const known=await readValue<boolean>(`${firebaseCacheId(auth.userId)}:bootstrapped`);
           if(!mounted||!fence.current(scope))return;
           if(saved?.token&&!known){setMigrationNeeded(true);return;}
           transitioning.current=false;await openAccountRef.current(false);return;
@@ -255,11 +256,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const requireSession = () => { if (!session.current || transitioning.current) throw new Error('Open your account and wait for the session change to finish.'); return fence.capture(); };
   const run = async (draft: CommandDraft) => {
     const scope = requireSession(), operationId = Crypto.randomUUID();
+    if(changesReminderSchedule(draft.type))await cancelDeviceReminders();
+    if(!fence.current(scope))return;
     await saveQueue([...queued.current, { id: operationId, kind: 'command', command: { ...draft, operationId } as Command, status: 'pending', createdAt: new Date().toISOString() }], scope);
     if (fence.current(scope)) await flush();
   };
   const chat = async (content: string) => {
-    if(session.current?.kind!=='clerk'&&authRef.current.configured)throw new Error('Return to your account to send a message. Your preview is available for review and export.');
+    if(session.current?.kind!=='firebase'&&authRef.current.configured)throw new Error('Return to your account to send a message. Your preview is available for review and export.');
     const scope = requireSession(), id = Crypto.randomUUID();const conversationId=selectedConversation.current??snapshot?.defaultConversationId;if(!conversationId)throw new Error('Wait for your conversation to load before sending.');
     await saveQueue([...queued.current, { id, kind: 'chat', content, conversationId, status: 'pending', createdAt: new Date().toISOString() }], scope);
     if (fence.current(scope)) await flush();
@@ -268,8 +271,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (busy.current !== null || transitioning.current) throw new Error('Wait for the current sync or session change to finish.');
     const owner = session.current, identity=authRef.current, scope = fence.advance(); transitioning.current = true;
     try {
-      if(owner&&owner.kind!=='clerk'&&authRef.current.configured){setPreviewRequested(false);await identity.signOut();return;}
-      if(owner?.kind==='clerk'){await clearLocal(scope);await identity.signOut();}
+      await cancelDeviceReminders();
+      if(owner&&owner.kind!=='firebase'&&authRef.current.configured){setPreviewRequested(false);await identity.signOut();return;}
+      if(owner?.kind==='firebase'){await clearLocal(scope);await identity.signOut();}
       else if (owner) { try { await authenticatedRequest(owner,'/v1/logout', {}); } catch(e) { if (!(e instanceof RequestError && e.status === 401)) throw e; } }
       if (fence.current(scope)) await clearLocal(scope);
     } catch (e) { if (fence.current(scope)){setError(e instanceof Error?e.message:'Sign-out could not finish. Please try again.');throw e;}
@@ -289,12 +293,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const deleteAccount = async () => {
     if (busy.current !== null || transitioning.current) throw new Error('Wait for the current sync or session change to finish.');
     const owner = session.current; if (!owner) return;
-    if(owner.kind!=='clerk'&&authRef.current.configured)throw new Error('Import this preview into your account before deleting it. You can export it first.');
+    if(owner.kind!=='firebase'&&authRef.current.configured)throw new Error('Import this preview into your account before deleting it. You can export it first.');
     const identity=authRef.current,scope = fence.advance(); transitioning.current = true;
     try {
+      await cancelDeviceReminders();
       await authenticatedRequest(owner,'/v1/account', { confirm: 'DELETE' }, 'DELETE');
       if (fence.current(scope)) await clearLocal(scope);
-      if(owner.kind==='clerk'){await purgeClerkCache(owner);await identity.signOut();}
+      if(owner.kind==='firebase'){await purgeFirebaseCache(owner);await identity.signOut();}
     }
     catch (e) { if (fence.current(scope)) throw e; }
     finally { if (fence.current(scope)) transitioning.current = false; }
@@ -311,6 +316,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const discard = async(id:string) => { const scope = requireSession(); await saveQueue(queued.current.filter(q => q.id !== id), scope); };
   const continuePreview=async()=>{if(authRef.current.configured&&!authRef.current.userId)throw new Error('Sign in to review or import your previous preview.');setPreviewRequested(true);};
   const visible=canShowAccount(visibleOwner,auth,previewRequested);
-  return <Context.Provider value={{screenIdentity:auth.configured&&auth.userId?`${accountViewIdentity(auth)}:${previewRequested?'legacy':'account'}`:visible?visibleOwner??'preview':'welcome',legacyReview:Boolean(auth.configured&&auth.userId&&previewRequested),accountMode:auth.configured&&auth.userId&&!previewRequested?'clerk':'preview',legacyPreview,migrationNeeded,openAccount,continuePreview,showSignIn:()=>setPreviewRequested(false), activeConversationId, activeTurn,selectConversation,newConversation,api,voiceSettings,saveVoiceSettings,provider, snapshot:visible?snapshot:null, queue:visible?queue:[], loading:loading||!auth.ready, syncing, online, error, toast, start, refresh, run, chat, discard, retry: flush, retryItem, dismiss: () => { setError(null); setToast(null); }, reset, exportData, deleteAccount }}>{children}</Context.Provider>;
+  return <Context.Provider value={{purgeDeletedAccountCache,screenIdentity:auth.configured&&auth.userId?`${accountViewIdentity(auth)}:${previewRequested?'legacy':'account'}`:visible?visibleOwner??'preview':'welcome',legacyReview:Boolean(auth.configured&&auth.userId&&previewRequested),accountMode:auth.configured&&auth.userId&&!previewRequested?'firebase':'preview',legacyPreview,migrationNeeded,openAccount,continuePreview,showSignIn:()=>setPreviewRequested(false), activeConversationId, activeTurn,selectConversation,newConversation,api,voiceSettings,saveVoiceSettings,provider, snapshot:visible?snapshot:null, queue:visible?queue:[], loading:loading||!auth.ready, syncing, online, error, toast, start, refresh, run, chat, discard, retry: flush, retryItem, dismiss: () => { setError(null); setToast(null); }, reset, exportData, deleteAccount }}>{children}</Context.Provider>;
 }
 export function useStore() { const store = useContext(Context); if (!store) throw new Error('StoreProvider missing'); return store; }

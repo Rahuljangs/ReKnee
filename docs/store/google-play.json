@@ -1,0 +1,15 @@
+{
+  "status": "draft_not_submitted",
+  "name": "ReeKnee: Recovery Companion",
+  "shortDescription": "A thoughtful space for recovery questions, personal routines and small wins.",
+  "fullDescription": "A little support. A day at a time.\n\nReeKnee brings your recovery questions, personal routines and notes into one place. Built around the experience of ACL recovery, it helps you keep track of the details you choose to share.\n\nTALK IT THROUGH\nAsk an AI companion questions, revisit earlier conversations and explore explanations with linked references. AI responses can contain mistakes; verify information with your care team.\n\nKEEP YOUR OWN ROUTINES\nCreate personal tasks, learning plans and recurring reminders. Current reminders appear inside the app; phone push notifications are not available.\n\nNOTICE THE SMALL WINS\nLog check-ins, save notes and see your logged days on a calendar. Your calendar reflects entries you make, not a clinical recovery score or proof of exercise adherence.\n\nKEEP YOUR STORY TOGETHER\nUse separate conversations, shared recovery context, bookmarks and editable personal records. You control what you share.\n\nReeKnee is not a medical device and does not diagnose, treat, cure, or prevent any medical condition. Consult a qualified healthcare professional for medical advice, diagnosis or treatment and before changing your rehabilitation. ReeKnee does not provide emergency monitoring.\n\nAn internet connection and an account are required for AI chat and account sync. Review the privacy notice before sharing sensitive information.",
+  "suggestedCategory": "Medical — confirm against the released functionality",
+  "healthDeclarationCandidates": ["Medical Reference and Education", "Physical Therapy and Rehabilitation", "Diseases and Conditions Management"],
+  "privacyUrl": "https://reeknee.web.app/privacy.html",
+  "supportUrl": "https://reeknee.web.app/support.html",
+  "accountDeletionUrl": "https://reeknee.web.app/delete-account.html",
+  "supportEmail": "hellotemp83@gmail.com",
+  "operatorLegalName": null,
+  "releaseNotes": "Initial release draft. Replace with the features verified in the final signed build.",
+  "releaseGate": "Not publishable yet: verified legal operator/support, final privacy/retention/provider terms, AI reporting, signed device QA and Play organization verification are outstanding. URLs are intended destinations, not a claim that final policies are live."
+}

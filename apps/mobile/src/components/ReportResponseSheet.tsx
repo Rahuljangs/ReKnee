@@ -1,0 +1,12 @@
+import React,{useState} from 'react';
+import {Text,View} from 'react-native';
+import type {AssistantReportInput,AssistantReportReceipt} from '@reeknee/contracts';
+import {useStore} from '../state';
+import {c,s} from '../theme';
+import {Button,Choices,Field,Icon,Sheet} from './ui';
+
+export function ReportResponseSheet({messageId,onClose}:{messageId:string;onClose:()=>void}){
+  const {api}=useStore();const [reason,setReason]=useState<AssistantReportInput['reason']>('incorrect'),[details,setDetails]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[receipt,setReceipt]=useState<AssistantReportReceipt|null>(null);
+  const send=async()=>{setBusy(true);setError('');try{setReceipt(await api<AssistantReportReceipt>(`/v1/messages/${encodeURIComponent(messageId)}/report`,{reason,details:details.trim()}));}catch{setError('Your report could not be sent. Please check your connection and try again.');}finally{setBusy(false);}};
+  return <Sheet title={receipt?'Thank you for letting us know':'Report an AI response'} subtitle="Help us review answers that need attention." onClose={onClose}>{receipt?<><Icon name="checkmark-circle-outline" color={c.teal} size={36}/><Text style={s.body}>{receipt.status==='reviewed'?'This response already has a reviewed report.':receipt.existing?'Your report for this response is already awaiting review.':'Your report has been saved for review.'}</Text><Text style={s.muted}>Reporting does not change the answer or contact your care team. For medical concerns, speak with your clinician.</Text><Button label="Done" onPress={onClose}/></>:<><Text style={s.body}>What concerned you about this answer?</Text><Choices value={reason} onChange={setReason} options={[{value:'incorrect',label:'Incorrect'},{value:'unsafe',label:'Unsafe'},{value:'offensive',label:'Offensive'},{value:'privacy',label:'Privacy'},{value:'other',label:'Something else'}]}/><Field label="Anything else we should know? (optional)" value={details} onChange={value=>setDetails(value.slice(0,1000))} multiline placeholder="Share only what is needed to explain the issue."/><View style={[s.card,{backgroundColor:c.pale}]}><Text style={s.muted}>A reviewer can read the selected AI response and what you write here. This is a product feedback channel, not an urgent care service.</Text></View>{!!error&&<Text accessibilityRole="alert" style={{color:c.red,lineHeight:20}}>{error}</Text>}<Button label={busy?'Sending report…':'Send report'} disabled={busy} onPress={()=>void send()}/></>}</Sheet>;
+}

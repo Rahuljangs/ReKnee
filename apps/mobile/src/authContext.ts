@@ -5,8 +5,13 @@ export interface AccountAuth {
   ready: boolean;
   userId: string | null;
   sessionId: string | null;
+  /** Signed-in identity before email verification; only account deletion may use this capability. */
+  deletionIdentity?: { userId:string; sessionId:string } | null;
+  getDeletionToken?: () => Promise<string | null>;
   displayName: string | null;
   configurationError?: string | null;
+  needsVerification?: boolean;
+  email?: string | null;
   getToken: (forceRefresh?: boolean) => Promise<string | null>;
   signOut: () => Promise<void>;
 }

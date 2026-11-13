@@ -12,7 +12,7 @@ TOP_FILES = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.
              '.env.example', '.gitignore', 'README.md', 'STATUS.md']
 DIRECTORIES = ['apps', 'packages', 'infrastructure', 'scripts', 'docs']
 SKIP = {'node_modules', '.expo', '.git', '.data', 'artifacts', '__pycache__', 'ios', 'android'}
-PRIVATE_NAMES = {'api-key', 'hive-key', 'preview-access-code', 'backup-encryption-key', 'secret-key', 'clerk-secret-key', 'webhook-secret'}
+PRIVATE_NAMES = {'api-key', 'hive-key', 'preview-access-code', 'backup-encryption-key', 'secret-key', 'clerk-secret-key', 'webhook-secret', 'service-account.json', 'firebase-service-account.json', 'credentials.json'}
 
 
 def main():
@@ -38,12 +38,23 @@ def main():
                     Path.home() / '.config/reeknee/clerk/secret-key',
                     Path.home() / '.config/reeknee/clerk/webhook-secret']
     secrets = [path.read_bytes().strip() for path in secret_files if path.exists()]
+    for path in (Path.home() / '.config/reeknee/firebase').glob('*.json'):
+        value = json.loads(path.read_text())
+        if isinstance(value, dict) and value.get('private_key'):
+            secrets.extend([value['private_key'].encode(), json.dumps(value['private_key'])[1:-1].encode()])
     for path in files:
         if path.is_symlink() or not path.is_file():
             raise SystemExit('Package contains a symlink or missing file.')
-        if path.name in PRIVATE_NAMES or path.suffix in {'.pem', '.key'} or (path.name.startswith('.env') and path.name != '.env.example'):
+        if path.name in PRIVATE_NAMES or path.suffix in {'.pem', '.key', '.jks', '.keystore'} or (path.name.startswith('.env') and path.name != '.env.example'):
             raise SystemExit('Credential-like file detected; packaging stopped.')
         data = path.read_bytes()
+        if path.suffix == '.json':
+            try:
+                value = json.loads(data)
+                if isinstance(value, dict) and value.get('type') == 'service_account' and value.get('private_key'):
+                    raise SystemExit('Service-account credential detected; packaging stopped.')
+            except (ValueError, UnicodeDecodeError):
+                pass
         if any(secret and secret in data for secret in secrets):
             raise SystemExit('Private credential detected; packaging stopped.')
     args.output.parent.mkdir(parents=True, exist_ok=True)

@@ -1,6 +1,6 @@
 {
   "name": "@reeknee/mobile",
-  "version": "0.3.0",
+  "version": "0.5.0",
   "private": true,
   "main": "index.ts",
   "scripts": {
@@ -27,11 +27,14 @@
     "expo-speech": "~58.0.4",
     "expo-status-bar": "~58.0.5",
     "react-native-safe-area-context": "~5.11.1",
-    "@clerk/expo": "4.16.0",
-    "expo-auth-session": "~58.0.18",
-    "expo-web-browser": "~58.0.8",
     "expo-constants": "~58.0.16",
-    "expo-application": "~58.1.2"
+    "expo-application": "~58.1.2",
+    "firebase": "13.3.0",
+    "@react-native-google-signin/google-signin": "17.0.0",
+    "expo-notifications": "~58.1.9",
+    "expo-apple-authentication": "~58.0.3",
+    "expo-splash-screen": "~58.0.14",
+    "expo-dev-client": "~58.0.20"
   },
   "devDependencies": {
     "@types/react": "^19.2.0",

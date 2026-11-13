@@ -1,18 +1,45 @@
 # Build verification
 
-This file separates completed checks from pending work. ReeKnee remains a private synthetic-data preview.
+This file separates completed checks from pending work. ReeKnee remains a private preview; checks use synthetic recovery data. A real authentication provider does not establish clinical or store readiness.
 
-## v0.4 authentication foundation
+## v0.5 Firebase and native preparation — current
+
+Firebase project `reeknee` uses Spark and the provided Firebase domains. Google and email/password are enabled. Web/Android Google and verified-email flows, password reset, blank onboarding and explicit legacy-preview import are implemented. iOS exposes email/password until Apple sign-in and related configuration are ready. The earlier Clerk integration below is historical and inactive in the mobile app.
+
+Current mobile verification:
+
+- TypeScript and **48 mobile tests pass**. Coverage includes per-account caches; token acquisition and 401 refresh bound to the original session; deletion confirmation bound to UID/session; cleanup of the originally deleted account after revocation; serialized encrypted credential persistence; interrupted chat recovery; source/action navigation; and local-notification reconciliation/cancellation races.
+- Firebase-configured web export: `index-19c84555f7a6c1edf119cafea2a78c07.js` in `apps/mobile/dist`. Android Hermes export: `index-f0f0b2797bbe0a273d452b6e00b720ab.hbc`; iOS: `index-4534a79f551fefa8fa9877d18321f8ad.hbc`, both under ignored `artifacts/qa/firebase-native-export`.
+- Desktop and 390px sign-in/signup layout checks on an isolated browser passed without JavaScript errors or horizontal overflow. No account was submitted by that layout check. Screenshots `artifacts/qa/firebase-auth-*.jpg` precede the final Google-branding/session patches; they are layout evidence, not final signed-app screenshots.
+- Independent read-only reviews found two auth-boundary defects: stale unverified-account deletion confirmation and a generic 401 retry crossing into a replacement same-UID login. Both were fixed, received regression coverage, and passed a narrow reread. Notification ownership/persistence also received independent review without a remaining concrete blocker.
+
+Implemented release safeguards include server-backed AI-processing consent and withdrawal; per-response AI reporting; a captured-account deletion path even before email verification; persistent AI usage budgets; and generic-text local reminder notifications derived exclusively from the canonical server schedule. Local notifications require a separate device opt-in, respect the returned time-zone/quiet-hour rules, and stop at the bounded schedule horizon. Permission denial, account changes, pending schedule edits and asynchronous cancellation are handled. These code and unit checks do not prove actual OS delivery.
+
+The live Firebase Admin/password-token harness passed verified/unverified access, revocation, disabled/deleted users, bootstrap isolation, reporting, schedules and deletion with disposable users. Its scope does not prove browser Google OAuth or native login. The full workspace run passed 202 tests before the seven final mobile regressions; the resulting package total is **209**, with the complete 44-test mobile suite rerun after those fixes. Four subsequent native-privacy plugin regressions also pass, making the latest mobile suite 48 and resulting package inventory 218. This distinguishes the integrated run from the later targeted verification.
+
+Release artifacts/status:
+
+- Version `0.5.0`, initial Android `versionCode:1` and iOS `buildNumber:1`; EAS remote version management is configured.
+- EAS profiles: development client, internal Android APK, iOS simulator, and production Android App Bundle/iOS. Required public Firebase/API configuration fails closed on EAS if missing.
+- Free Expo account `reeknee`, workspace `reeknee-app`, and project `2617601f-0480-47e0-81ed-ba551eef40e9` exist. App config pins that owner/project and permits an explicit public project-ID environment override. CLI login/public profile environments are configured. The EAS Android signing SHA-1/SHA-256 are registered with Firebase and the Android OAuth client exists; signing credentials are backed up privately. TODO: replacement build IDs, resolved build images, artifact checksums and installed-device results. No signed binary or store submission is claimed here.
+- Patched web bundle `19c84555…` is deployed in `/opt/reeknee/releases/20261113T130133Z`. API, worker, Codeg, Hive gateway and Caddy were all active at the parent deployment check. TODO: final live browser Google/email/deletion evidence; native artifacts remain separate.
+- Managed encrypted backup and deletion-scrub verification passed with 33 tables. The nightly 03:20 local LaunchAgent is installed and its live runner passed. The Mac must be awake/available; this does not establish zero-loss recovery or continuous off-VM deletion replication. See the managed backup policy for failure handling.
+- Native privacy prebuild passed in an isolated copy: SQLCipher is configured on both platforms; iOS SQLite cache backup exclusion runs before React; Android backup/transfer XML exclusions are present; device-only SecureStore options are set; unused Apple/APNs/FaceID declarations are absent. The generated Foundation block passes Swift type checking. First queued native builds were cancelled for this patch. Replacements Android `cc0b7331-59ee-4274-b5e8-0c1ceedf0ff9` and iOS simulator `69a5b8a9-a3fc-4ac6-b3e7-ae67587f8c2d` are synthetic-QA candidates; their archive predates the final read-only legacy-session retrieval fix, so final source-matched artifacts must replace them. Apple encryption export compliance remains an unanswered distribution requirement, not an assumed exemption.
+- TODO: installed Android/iOS verification for SQLCipher, persisted authentication, dictation permissions, real OS voice behavior, closed-app reminders, offline edits, account switching and deletion. This Mac has not downloaded native toolchains for these checks.
+
+See [mobile build and device checks](../apps/mobile/README.md), [authentication](AUTHENTICATION.md), [operations](OPERATIONS.md), and [launch requirements](LAUNCH_READINESS.md). Legal-entity setup, paid memberships, subscriptions and store submission have not been performed.
+
+## Historical v0.4 authentication foundation
 
 A dedicated production Clerk application/instance and live keys exist; the keys were accepted by the official Backend API. Native API and exact hosted-auth callback allowlists are enabled. Required verified email signup/sign-in is configured. Production FAPI, Account Portal and email DNS remain unverified for the current sslip.io address, so live sign-in is not activated or claimed.
 
 The implementation includes production-key gating, issuer/origin/session checks, fresh client tokens, per-subject caches and per-session screen remounts, blank onboarding, explicit retry-safe preview import, a dual-proof legacy review bridge, local-first deletion with a durable provider cleanup queue, and signed raw-body instance-pinned user-deletion webhooks. Additive migrations 6 and 7 preserve existing data. Manual review found and fixed retained private overlays on account switches, import recovery after a lost response, blocked legacy sync/export, JWKS outage classification and cross-origin DELETE preflight.
 
-Current verification: full workspace typecheck passes and package suites total **156 tests** (42 agent, 45 domain, 14 knowledge, 27 API, 28 mobile). API tests verify real synthetic RSA-signed JWTs and use stubbed provider session responses; they do not claim a live Clerk end-user login. Webhook tests sign original payload bytes and check wrong-instance, forged/stale signatures, repeat deletion and ignored late updates. No paid model calls are required for these authentication tests.
+At v0.4, full workspace typecheck passed and package suites totaled **156 tests** (42 agent, 45 domain, 14 knowledge, 27 API, 28 mobile). API tests verify real synthetic RSA-signed JWTs and use stubbed provider session responses; they do not claim a live Clerk end-user login. Webhook tests sign original payload bytes and check wrong-instance, forged/stale signatures, repeat deletion and ignored late updates. No paid model calls are required for these authentication tests.
 
 Web export `index-218151ec856e7bb53a88d07255d25ef3.js` and separate Android/iOS Hermes exports passed with preview mode explicitly selected. Manual browser create/read/reload/delete at 390px passed with no horizontal overflow; only the disposable QA account was deleted. Cloud release `/opt/reeknee/releases/20261113T095501Z` serves matching HTML, JavaScript and font bytes. Migrations 1–7 are installed, all 25 existing message/plan/reminder fingerprints are unchanged, and API/worker/codeg/hive-gateway/Caddy remain active. Preview authentication and disabled Clerk activation were verified through real HTTPS requests. The post-release encrypted backup `20261113T095608-d270ec79.pgdump.aesgcm` restored with 27 public tables.
 
-Production email-code login, two-account live browser isolation, actual webhook delivery, signed Android/iOS builds and physical-device callbacks remain unverified. See `AUTHENTICATION.md` for the activation sequence. The preview stays active until those production prerequisites are satisfied.
+At that historical release, production Clerk email-code login, live browser isolation, actual webhook delivery and native callbacks remained unverified. The Clerk activation path was superseded by Firebase in v0.5; see `AUTHENTICATION_CLERK_HISTORY.md` for the archived setup.
 
 ## v0.3 reliability update
 
@@ -97,7 +124,7 @@ Both modes own and remove a unique schema. No community content is published. De
 - Conversation/bookmark persistence, suggestions, personal routines, private community reading, scheduled in-app reminder delivery, progress and export passed. No community content was published. The isolated smoke account was deleted.
 - Final manual cloud QA used precisely the reported “can u add a timer to eat apple evry morning at 9 am” → “can u create a task” → “task” sequence. It saved one 09:00 Asia/Kolkata reminder and one task, then reused the task. Both receipt links opened/highlighted actual records; Today and reload preserved both. The next occurrence was correctly shown as 13 November 2026 at 09:00, without an incorrect relative-day label.
 - At 390 pixels there was no horizontal overflow and no browser console warning/error. Only the disposable browser QA account was deleted; the user's existing browser session remained untouched. Cloud screenshots are in `artifacts/qa/v03-cloud-*.jpg` (ignored development artifacts).
-- The post-cleanup backup `20261112T213332-32e1ec6b.pgdump.aesgcm` restored successfully with 26 public tables. Temporary deployment SSH access was removed after verification; owned local development servers were stopped.
+- The post-cleanup backup `20261112T218332-32e1ec6b.pgdump.aesgcm` restored successfully with 26 public tables. Temporary deployment SSH access was removed after verification; owned local development servers were stopped.
 - Existing Codeg, Hive gateway and Caddy services remained active. API memory was 118,358,016 bytes and worker memory 77,778,944 bytes (about 187 MiB together), with 6,098 MiB available RAM and 34 GiB free disk. These are observations, not load-test capacity guarantees.
 
 ## Release gates before real patient use
@@ -105,6 +132,6 @@ Both modes own and remove a unique schema. No community content is published. De
 - Native Android/iOS builds and physical-device testing, including encryption, offline corrections, permissions and dictation. This Mac has neither Xcode nor the Android SDK installed; JavaScript export is not native runtime validation.
 - Clinical review of content, urgent routing and rehabilitation authority. Reference sources and user-defined records are not clinician-approved prescriptions.
 - Applicable provider data agreements, personal-data permissions, retention and training/human-review terms. Synthetic testing does not establish these permissions.
-- Real identity/onboarding, clinical review workflows and an operational community moderation process beyond the preview.
-- Device push, credentials and monitoring; licensed broad-search configuration where required; governed knowledge ingestion, reuse rights and evidence versioning.
-- Automated backup scheduling/retention, recurring restore drills and production load targets. Verified manual backups are not an automated recovery programme.
+- End-to-end real-login and native account-flow verification, clinical review workflows and staffed AI/community report handling. Identity and onboarding code are implemented; operational readiness remains separate.
+- Installed-device local-notification testing and monitoring; remote push if later required beyond the documented horizon; licensed broad-search configuration where required; governed knowledge ingestion, reuse rights and evidence versioning.
+- Verified installation/monitoring of managed backup scheduling, deletion-aware restore drills and production load targets. Managed retention/restore tooling now exists; see the current operational policy for its exact activation and deletion-journal limits.

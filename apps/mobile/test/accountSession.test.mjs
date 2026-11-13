@@ -1,18 +1,18 @@
 import { test } from 'node:test';
 import { authConfiguration } from '../src/authConfiguration.ts';
 import assert from 'node:assert/strict';
-import { accountCacheKey, accountToken, accountViewIdentity, canShowAccount, clerkCacheId, previewViewIdentity, legacyBridgePath } from '../src/accountSession.ts';
+import { accountCacheKey, accountToken, authenticatedAccountRequest, accountViewIdentity, canShowAccount, firebaseCacheId, previewViewIdentity, legacyBridgePath } from '../src/accountSession.ts';
 
-const account = subject => ({ kind: 'clerk', subject, cacheId: clerkCacheId(subject) });
+const account = subject => ({ kind: 'firebase', subject, cacheId: firebaseCacheId(subject) });
 const authFor = (userId, sessionId = 'session-1') => ({ configured: true, ready: true, userId, sessionId, displayName: null, getToken: async () => 'current-token', signOut: async () => {} });
-test('Clerk caches cannot overwrite a preview or another signed-in account', () => {
+test('Firebase caches cannot overwrite a preview or another signed-in account', () => {
   const preview = { token: 'legacy-token', expiresAt: 'later', cacheId: 'preview-id' };
   assert.equal(accountCacheKey(preview, 'queue'), 'queue');
-  assert.equal(accountCacheKey(account('a'), 'queue'), 'clerk.a:queue');
+  assert.equal(accountCacheKey(account('a'), 'queue'), 'firebase.a:queue');
   assert.notEqual(accountCacheKey(account('a'), 'snapshot'), accountCacheKey(account('b'), 'snapshot'));
   assert.equal('token' in account('a'), false);
 });
-test('each request asks Clerk for a token and supports explicit forced refresh', async () => {
+test('each request asks Firebase for a token and supports explicit forced refresh', async () => {
   const forced = []; let count = 0;
   const identity = { ...authFor('a'), getToken: async force => { forced.push(force); return `token-${++count}`; } };
   assert.equal(await accountToken(account('a'), () => identity), 'token-1');
@@ -36,7 +36,7 @@ test('a same-account session replacement invalidates an in-flight token and old 
   await assert.rejects(result, /session changed/);
   assert.equal(canShowAccount(oldView, current, true), false);
 });
-test('sign-out hides Clerk data immediately even after a previous preview was selected', () => {
+test('sign-out hides Firebase data immediately even after a previous preview was selected', () => {
   const identity = authFor('a');
   assert.equal(canShowAccount(accountViewIdentity(identity), identity, false), true);
   assert.equal(canShowAccount(accountViewIdentity(identity), authFor(null, null), true), false);
@@ -61,10 +61,28 @@ test('legacy review uses a dedicated bounded bridge, never normal AI or communit
  for(const path of ['/v1/chat','/v1/chat/stream','/v1/account','/v1/community','/v1/demo-session'])assert.throws(()=>legacyBridgePath(path),/reviewing, syncing and exporting/);
 });
 
-test('production authentication requires both explicit activation and a live publishable key',()=>{
- assert.equal(authConfiguration(undefined,'pk_live_example').mode,'preview');
- assert.equal(authConfiguration('preview','pk_live_example').mode,'preview');
- assert.equal(authConfiguration('clerk','pk_live_example').mode,'clerk');
- for(const key of [undefined,'','pk_test_example','sk_live_example'])assert.equal(authConfiguration('clerk',key).mode,'unavailable');
- assert.equal(authConfiguration('unknown','pk_live_example').mode,'unavailable');
+test('Firebase authentication requires explicit activation and complete public config',()=>{
+ const config={apiKey:'public-key',authDomain:'test-project.firebaseapp.com',projectId:'test-project',appId:'test-app'};
+ assert.equal(authConfiguration(undefined,config).mode,'preview');
+ assert.equal(authConfiguration('preview',config).mode,'preview');
+ assert.equal(authConfiguration('firebase',config).mode,'firebase');
+ for(const field of Object.keys(config))assert.equal(authConfiguration('firebase',{...config,[field]:undefined}).mode,'unavailable');
+ assert.equal(authConfiguration('clerk',config).mode,'unavailable');
+});
+
+test('a delayed401 never retries an old mutation under a fresh login to the same UID',async()=>{
+ let rejectFirst;const failed=new Promise((_,reject)=>rejectFirst=reject);let current=authFor('a','old-session');const sent=[];
+ const pending=authenticatedAccountRequest(account('a'),()=>current,async token=>{sent.push(token);return failed;},error=>error.status===401);
+ await new Promise(resolve=>setImmediate(resolve));current={...authFor('a','new-session'),getToken:async()=>{throw new Error('New login must not be used');}};rejectFirst({status:401});
+ await assert.rejects(pending,/session changed/);assert.equal(sent.length,1);
+});
+test('a401 refresh within the original session retries exactly once with its new token',async()=>{
+ const forced=[];const identity={...authFor('a'),getToken:async force=>{forced.push(force);return force?'refreshed-token':'first-token';}};const sent=[];
+ const result=await authenticatedAccountRequest(account('a'),()=>identity,async token=>{sent.push(token);if(sent.length===1)throw {status:401};return 'saved';},error=>error.status===401);
+ assert.equal(result,'saved');assert.deepEqual(sent,['first-token','refreshed-token']);assert.deepEqual(forced,[false,true]);
+});
+test('identity replacement during a forced refresh cannot send its late bearer',async()=>{
+ let resolveRefresh;let started;const refreshing=new Promise(resolve=>started=resolve);const delayed=new Promise(resolve=>resolveRefresh=resolve);let current={...authFor('a'),getToken:async force=>{if(force){started();return delayed;}return 'first-token';}};let sends=0;
+ const pending=authenticatedAccountRequest(account('a'),()=>current,async()=>{sends++;throw {status:401};},error=>error.status===401);
+ await refreshing;current=authFor('a','replacement-session');resolveRefresh('late-token');await assert.rejects(pending,/session changed/);assert.equal(sends,1);
 });

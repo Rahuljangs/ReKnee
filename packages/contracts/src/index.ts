@@ -16,7 +16,7 @@ export interface SourceCitation {id:string;title:string;url:string;publisher:str
 export interface SavedAction {type:'plan'|'reminder'|'concern'|'checkin'|'bookmark';id:string;title:string;operation:'created'|'updated'|'completed'|'cancelled';version?:number;targetType?:'message'|'conversation'}
 export interface Message { id: string; role: 'user' | 'assistant'; content: string; createdAt: string; resourceIds?: string[]; conversationId?:string; bookmarked?:boolean; sources?:SourceCitation[]; suggestions?:string[];actions?:SavedAction[] }
 export interface Conversation {id:string;title:string;version:number;archived:boolean;bookmarked:boolean;isDefault:boolean;createdAt:string;updatedAt:string}
-export interface Reminder {id:string;title:string;detail:string;version:number;localTimes:string[];weekdays:number[];timezone:string;startDate:string;enabled:boolean;planId?:string;taskId?:string;provenance:'user_defined';nextDueAt:string|null;createdAt:string;updatedAt:string}
+export interface Reminder {id:string;title:string;detail:string;version:number;localTimes:string[];weekdays:number[];timezone:string;startDate:string;enabled:boolean;planId?:string;taskId?:string;provenance:'user_defined';nextDueAt:string|null;nextOccurrenceKey?:string|null;createdAt:string;updatedAt:string}
 export interface Checkin {id:string;targetType:'plan'|'task'|'reminder';targetId:string;localDate:string;slot?:string;timezone:string;completed:boolean;note:string;createdAt:string;updatedAt:string}
 export interface ProgressDay {date:string;completed:number;total:number}
 export interface ProgressSummary {timezone:string;today:string;days:ProgressDay[];currentStreak:number;longestStreak:number;totalCompleted:number;activeDays:number}
@@ -25,7 +25,19 @@ export interface Preferences { language: 'en' | 'hi' | 'hinglish'; responseStyle
 export interface Profile { name: string; side: Side; surgeryDate: string | null; procedure: string; graftType: string | null; restrictions: string[]; demo: boolean;onboardingCompleted?:boolean }
 export interface AccountBootstrapResponse {snapshot:Snapshot;existing:boolean;migratedPreview?:boolean}
 export const accountBootstrapSchema=z.union([z.object({}).strict(),z.object({legacyPreviewToken:z.string().min(32).max(256),confirmLegacyImport:z.literal(true)}).strict()]);
-export interface Snapshot { revision: number; serverTime: string; profile: Profile; preferences: Preferences; concerns: Concern[]; observations: Observation[]; plans: Plan[]; logs: ActivityLog[]; followups: Followup[]; notifications: AppNotification[]; memories: MemoryFact[]; messages: Message[]; resources: Resource[];conversations:Conversation[];defaultConversationId:string;reminders:Reminder[];checkins:Checkin[];progress:ProgressSummary }
+export type AuthProvider='clerk'|'firebase';
+export const assistantReportSchema=z.object({reason:z.enum(['unsafe','incorrect','offensive','privacy','other']),details:z.string().trim().max(1000).optional()}).strict();
+export type AssistantReportInput=z.infer<typeof assistantReportSchema>;
+export interface AssistantReportReceipt {id:string;messageId:string;status:'pending'|'reviewed';createdAt:string;existing:boolean}
+export interface AssistantReportMetadata {id:string;messageId:string;reason:AssistantReportInput['reason'];status:'pending'|'reviewed';createdAt:string;reviewedAt:string|null}
+export interface AssistantReportReview extends AssistantReportMetadata {details:string;message:Message;reviewDecision:string|null;reviewNote:string|null}
+export const AI_CONSENT_VERSION='2026-11-13' as const;
+export interface AiProcessingConsent {version:string;accepted:boolean;updatedAt:string}
+export const aiConsentSchema=z.object({version:z.literal(AI_CONSENT_VERSION),accepted:z.boolean()}).strict();
+export type AiConsentInput=z.infer<typeof aiConsentSchema>;
+export function hasCurrentAiConsent(consent:AiProcessingConsent|null|undefined):boolean{return consent?.accepted===true&&consent.version===AI_CONSENT_VERSION;}
+export interface DeviceReminderSchedule {revision:number;generatedAt:string;validUntil:string;occurrences:Array<{id:string;reminderId:string;reminderVersion:number;occurrenceKey:string;fireAt:string;title:string;body:string}>}
+export interface Snapshot { aiConsent?:AiProcessingConsent|null; revision: number; serverTime: string; profile: Profile; preferences: Preferences; concerns: Concern[]; observations: Observation[]; plans: Plan[]; logs: ActivityLog[]; followups: Followup[]; notifications: AppNotification[]; memories: MemoryFact[]; messages: Message[]; resources: Resource[];conversations:Conversation[];defaultConversationId:string;reminders:Reminder[];checkins:Checkin[];progress:ProgressSummary }
 
 const short = z.string().trim().min(1).max(200);
 const detail = z.string().trim().max(3000);

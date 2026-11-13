@@ -150,3 +150,51 @@ export const identityClaimRecoveryMigration=`
 ALTER TABLE rk_clerk_identities ADD COLUMN IF NOT EXISTS claimed_preview_token_hash text CHECK(claimed_preview_token_hash IS NULL OR claimed_preview_token_hash ~ '^[a-f0-9]{64}$');
 INSERT INTO rk_schema_migrations(version) VALUES(7) ON CONFLICT DO NOTHING;
 `;
+
+/** Preserve all existing identities while separating authentication providers. */
+export const providerIdentityMigration=`
+ALTER TABLE rk_clerk_identities RENAME TO rk_account_identities;
+ALTER TABLE rk_account_identities ADD COLUMN provider text NOT NULL DEFAULT 'clerk' CHECK(provider IN ('clerk','firebase'));
+ALTER TABLE rk_account_identities DROP CONSTRAINT rk_clerk_identities_pkey;
+ALTER TABLE rk_account_identities ADD PRIMARY KEY(provider,subject);
+CREATE VIEW rk_clerk_identities AS SELECT subject,user_id,status,created_at,deleted_at,provider_delete_pending,provider_deleted_at,claimed_preview_token_hash FROM rk_account_identities WHERE provider='clerk' WITH LOCAL CHECK OPTION;
+INSERT INTO rk_schema_migrations(version) VALUES(8);
+`;
+
+export const assistantReportMigration=`
+CREATE TABLE rk_assistant_reports (
+ id uuid PRIMARY KEY,user_id uuid NOT NULL REFERENCES rk_users(id) ON DELETE CASCADE,
+ message_id uuid NOT NULL,reason text NOT NULL CHECK(reason IN ('unsafe','incorrect','offensive','privacy','other')),
+ details text NOT NULL DEFAULT '',status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','reviewed')),
+ created_at timestamptz NOT NULL DEFAULT now(),reviewed_at timestamptz,review_decision text,review_note text,
+ UNIQUE(user_id,message_id),FOREIGN KEY(user_id,message_id) REFERENCES rk_messages(user_id,id) ON DELETE CASCADE
+);
+CREATE INDEX rk_assistant_reports_pending_idx ON rk_assistant_reports(created_at) WHERE status='pending';
+CREATE INDEX rk_assistant_reports_user_date_idx ON rk_assistant_reports(user_id,created_at);
+INSERT INTO rk_schema_migrations(version) VALUES(9);
+`;
+
+export const identityNamespaceMigration=`
+CREATE TABLE rk_identity_namespaces(provider text PRIMARY KEY CHECK(provider IN ('clerk','firebase')),issuer text NOT NULL,created_at timestamptz NOT NULL DEFAULT now());
+INSERT INTO rk_schema_migrations(version) VALUES(10);
+`;
+
+export const aiConsentMigration=`
+ALTER TABLE rk_users ADD COLUMN ai_consent jsonb;
+ALTER TABLE rk_users ADD CONSTRAINT rk_users_ai_consent_object CHECK(ai_consent IS NULL OR jsonb_typeof(ai_consent)='object');
+INSERT INTO rk_schema_migrations(version) VALUES(11);
+`;
+
+export const chatBudgetMigration=`
+CREATE TABLE rk_ai_global_daily_usage(day date PRIMARY KEY,turns integer NOT NULL CHECK(turns>=0));
+CREATE TABLE rk_ai_user_daily_usage(user_id uuid NOT NULL REFERENCES rk_users(id) ON DELETE CASCADE,day date NOT NULL,turns integer NOT NULL CHECK(turns>=0),PRIMARY KEY(user_id,day));
+ALTER TABLE rk_chat_turns ADD COLUMN ai_budget_day date;
+ALTER TABLE rk_chat_turns ADD COLUMN generation_attempts integer NOT NULL DEFAULT 0 CHECK(generation_attempts>=0);
+INSERT INTO rk_schema_migrations(version) VALUES(12);
+`;
+
+/** Minimal durable erasure journal used to suppress deleted users after restoring a backup. */
+export const deletionLedgerMigration=`
+CREATE TABLE rk_deletion_ledger(user_id uuid PRIMARY KEY,deleted_at timestamptz NOT NULL DEFAULT now());
+INSERT INTO rk_schema_migrations(version) VALUES(13);
+`;
