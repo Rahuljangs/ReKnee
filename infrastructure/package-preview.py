@@ -12,7 +12,7 @@ TOP_FILES = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.
              '.env.example', '.gitignore', 'README.md', 'STATUS.md']
 DIRECTORIES = ['apps', 'packages', 'infrastructure', 'scripts', 'docs']
 SKIP = {'node_modules', '.expo', '.git', '.data', 'artifacts', '__pycache__', 'ios', 'android'}
-PRIVATE_NAMES = {'api-key', 'hive-key', 'preview-access-code', 'backup-encryption-key'}
+PRIVATE_NAMES = {'api-key', 'hive-key', 'preview-access-code', 'backup-encryption-key', 'secret-key', 'clerk-secret-key', 'webhook-secret'}
 
 
 def main():
@@ -34,7 +34,9 @@ def main():
             for name in names:
                 files.append(current / name)
     secret_files = [Path.home() / '.config/codeg-hive/api-key',
-                    Path.home() / '.config/reeknee/preview-access-code']
+                    Path.home() / '.config/reeknee/preview-access-code',
+                    Path.home() / '.config/reeknee/clerk/secret-key',
+                    Path.home() / '.config/reeknee/clerk/webhook-secret']
     secrets = [path.read_bytes().strip() for path in secret_files if path.exists()]
     for path in files:
         if path.is_symlink() or not path.is_file():

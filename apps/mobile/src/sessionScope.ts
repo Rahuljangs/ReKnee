@@ -26,5 +26,11 @@ export function createSessionFence() {
       writes = task;
       return task;
     },
+    /** A captured account's cleanup must finish even if Clerk revokes its session mid-request. */
+    cleanup(work: () => Promise<void>): Promise<void> {
+      const task = writes.catch(() => undefined).then(work);
+      writes = task;
+      return task;
+    },
   };
 }

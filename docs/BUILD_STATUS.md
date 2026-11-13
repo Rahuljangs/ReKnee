@@ -2,6 +2,18 @@
 
 This file separates completed checks from pending work. ReeKnee remains a private synthetic-data preview.
 
+## v0.4 authentication foundation
+
+A dedicated production Clerk application/instance and live keys exist; the keys were accepted by the official Backend API. Native API and exact hosted-auth callback allowlists are enabled. Required verified email signup/sign-in is configured. Production FAPI, Account Portal and email DNS remain unverified for the current sslip.io address, so live sign-in is not activated or claimed.
+
+The implementation includes production-key gating, issuer/origin/session checks, fresh client tokens, per-subject caches and per-session screen remounts, blank onboarding, explicit retry-safe preview import, a dual-proof legacy review bridge, local-first deletion with a durable provider cleanup queue, and signed raw-body instance-pinned user-deletion webhooks. Additive migrations 6 and 7 preserve existing data. Manual review found and fixed retained private overlays on account switches, import recovery after a lost response, blocked legacy sync/export, JWKS outage classification and cross-origin DELETE preflight.
+
+Current verification: full workspace typecheck passes and package suites total **156 tests** (42 agent, 45 domain, 14 knowledge, 27 API, 28 mobile). API tests verify real synthetic RSA-signed JWTs and use stubbed provider session responses; they do not claim a live Clerk end-user login. Webhook tests sign original payload bytes and check wrong-instance, forged/stale signatures, repeat deletion and ignored late updates. No paid model calls are required for these authentication tests.
+
+Web export `index-218151ec856e7bb53a88d07255d25ef3.js` and separate Android/iOS Hermes exports passed with preview mode explicitly selected. Manual browser create/read/reload/delete at 390px passed with no horizontal overflow; only the disposable QA account was deleted. Cloud release `/opt/reeknee/releases/20261113T095501Z` serves matching HTML, JavaScript and font bytes. Migrations 1–7 are installed, all 25 existing message/plan/reminder fingerprints are unchanged, and API/worker/codeg/hive-gateway/Caddy remain active. Preview authentication and disabled Clerk activation were verified through real HTTPS requests. The post-release encrypted backup `20261113T095608-d270ec79.pgdump.aesgcm` restored with 27 public tables.
+
+Production email-code login, two-account live browser isolation, actual webhook delivery, signed Android/iOS builds and physical-device callbacks remain unverified. See `AUTHENTICATION.md` for the activation sequence. The preview stays active until those production prerequisites are satisfied.
+
 ## v0.3 reliability update
 
 The reported Morning apple record was confirmed on the deployed database: one personal plan, version 1, with a committed `plan.create` audit entry. No reminder had been created by that conversation. The record was hidden by Today prioritizing the seeded learning plan and links opening Recovery's tracking tab.

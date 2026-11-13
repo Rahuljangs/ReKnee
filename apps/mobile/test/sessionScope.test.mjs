@@ -80,3 +80,16 @@ test('unscoped legacy caches and caches owned by another session are not restore
   assert.equal(readSessionCache({ sessionId: 'old', value: ['old queue'] }, 'new'), null);
   assert.deepEqual(readSessionCache({ sessionId: 'new', value: [] }, 'new'), []);
 });
+
+test('account deletion cleanup survives session revocation and never clears a replacement account', async () => {
+ const fence=createSessionFence(),blocked=deferred(),started=deferred();
+ const disk=new Map([['old','private'],['new','new data']]);
+ const scope=fence.capture();
+ const oldWrite=fence.enqueue(scope,async()=>{started.resolve();await blocked.promise;disk.set('old','last old write');});
+ await started.promise;
+ fence.advance();
+ const cleanup=fence.cleanup(async()=>{disk.delete('old');});
+ const newWrite=fence.enqueue(fence.capture(),async()=>{disk.set('new','current data');});
+ blocked.resolve();await oldWrite;await cleanup;await newWrite;
+ assert.equal(disk.has('old'),false);assert.equal(disk.get('new'),'current data');
+});

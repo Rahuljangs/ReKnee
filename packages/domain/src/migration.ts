@@ -128,3 +128,25 @@ DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM rk_schema_migrations WHERE version=4) TH
  END IF; END $$;
 INSERT INTO rk_schema_migrations(version) VALUES(5) ON CONFLICT DO NOTHING;
 `;
+
+/** Separate additive migration: current deployments do not repeat earlier DDL. */
+export const identityMigration=`
+CREATE TABLE IF NOT EXISTS rk_clerk_identities (
+ subject text PRIMARY KEY,
+ user_id uuid UNIQUE REFERENCES rk_users(id) ON DELETE SET NULL,
+ status text NOT NULL DEFAULT 'active' CHECK(status IN ('active','deleted')),
+ created_at timestamptz NOT NULL DEFAULT now(),
+ deleted_at timestamptz,
+ provider_delete_pending boolean NOT NULL DEFAULT false,
+ provider_deleted_at timestamptz,
+ claimed_preview_token_hash text CHECK(claimed_preview_token_hash IS NULL OR claimed_preview_token_hash ~ '^[a-f0-9]{64}$'),
+ CHECK((status='active' AND user_id IS NOT NULL AND deleted_at IS NULL) OR (status='deleted' AND user_id IS NULL AND deleted_at IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS rk_clerk_deletions_pending_idx ON rk_clerk_identities(deleted_at) WHERE provider_delete_pending;
+INSERT INTO rk_schema_migrations(version) VALUES(6) ON CONFLICT DO NOTHING;
+`;
+
+export const identityClaimRecoveryMigration=`
+ALTER TABLE rk_clerk_identities ADD COLUMN IF NOT EXISTS claimed_preview_token_hash text CHECK(claimed_preview_token_hash IS NULL OR claimed_preview_token_hash ~ '^[a-f0-9]{64}$');
+INSERT INTO rk_schema_migrations(version) VALUES(7) ON CONFLICT DO NOTHING;
+`;

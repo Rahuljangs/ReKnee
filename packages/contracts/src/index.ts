@@ -22,7 +22,9 @@ export interface ProgressDay {date:string;completed:number;total:number}
 export interface ProgressSummary {timezone:string;today:string;days:ProgressDay[];currentStreak:number;longestStreak:number;totalCompleted:number;activeDays:number}
 export interface Resource { id: string; title: string; publisher: string; url: string; summary: string; topic: string; type: 'article' | 'guideline' | 'video'; reviewStatus: 'reference_only'; publishedLabel: string }
 export interface Preferences { language: 'en' | 'hi' | 'hinglish'; responseStyle: 'brief' | 'detailed'; encouragement: 'gentle' | 'direct'; followupsEnabled: boolean; timezone: string; quietStart: number; quietEnd: number }
-export interface Profile { name: string; side: Side; surgeryDate: string | null; procedure: string; graftType: string | null; restrictions: string[]; demo: true }
+export interface Profile { name: string; side: Side; surgeryDate: string | null; procedure: string; graftType: string | null; restrictions: string[]; demo: boolean;onboardingCompleted?:boolean }
+export interface AccountBootstrapResponse {snapshot:Snapshot;existing:boolean;migratedPreview?:boolean}
+export const accountBootstrapSchema=z.union([z.object({}).strict(),z.object({legacyPreviewToken:z.string().min(32).max(256),confirmLegacyImport:z.literal(true)}).strict()]);
 export interface Snapshot { revision: number; serverTime: string; profile: Profile; preferences: Preferences; concerns: Concern[]; observations: Observation[]; plans: Plan[]; logs: ActivityLog[]; followups: Followup[]; notifications: AppNotification[]; memories: MemoryFact[]; messages: Message[]; resources: Resource[];conversations:Conversation[];defaultConversationId:string;reminders:Reminder[];checkins:Checkin[];progress:ProgressSummary }
 
 const short = z.string().trim().min(1).max(200);
@@ -43,7 +45,7 @@ export const commandSchema = z.discriminatedUnion('type', [
  z.object({...base, type:z.literal('followup.schedule'),payload:z.object({concernId:z.string().uuid(),expectedVersion:z.number().int().positive(),dueAt:z.iso.datetime()})}),
  z.object({...base, type:z.literal('followup.cancel'),entityId:z.string().uuid(),payload:z.object({})}),
  z.object({...base, type:z.literal('preferences.update'),payload:z.object({language:z.enum(['en','hi','hinglish']).optional(),responseStyle:z.enum(['brief','detailed']).optional(),encouragement:z.enum(['gentle','direct']).optional(),followupsEnabled:z.boolean().optional(),timezone:z.string().max(100).refine(v=>{try{new Intl.DateTimeFormat('en',{timeZone:v});return true}catch{return false}}).optional(),quietStart:z.number().int().min(0).max(23).optional(),quietEnd:z.number().int().min(0).max(23).optional()})}),
- z.object({...base, type:z.literal('profile.update'),payload:z.object({name:short.optional(),side:side.optional(),surgeryDate:z.iso.date().nullable().optional(),procedure:short.optional(),graftType:short.nullable().optional(),restrictions:z.array(short).max(20).optional()})}),
+ z.object({...base, type:z.literal('profile.update'),payload:z.object({name:z.string().trim().max(200).optional(),side:side.optional(),surgeryDate:z.iso.date().nullable().optional(),procedure:z.string().trim().max(200).optional(),graftType:short.nullable().optional(),restrictions:z.array(short).max(20).optional(),onboardingCompleted:z.boolean().optional()})}),
  z.object({...base, type:z.literal('notification.read'),entityId:z.string().uuid(),payload:z.object({})}),
  z.object({...base,type:z.literal('reminder.create'),payload:reminderPayload}),
  z.object({...base,type:z.literal('reminder.update'),entityId:z.string().uuid(),expectedVersion:z.number().int().positive(),payload:reminderPayload}),

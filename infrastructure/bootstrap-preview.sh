@@ -45,7 +45,7 @@ from pathlib import Path
 root=Path('/srv/codeg/projects/reeknee')
 for p in root.rglob('*'):
     if p.is_symlink(): raise SystemExit('Deployment staging must not contain symlinks.')
-    if p.name=='.env' or (p.name.startswith('.env.') and p.name!='.env.example') or p.suffix in ['.pem','.key'] or p.name in ['hive-key','preview-access-code','api-key']:
+    if p.name=='.env' or (p.name.startswith('.env.') and p.name!='.env.example') or p.suffix in ['.pem','.key'] or p.name in ['hive-key','preview-access-code','api-key','secret-key','clerk-secret-key','webhook-secret']:
         raise SystemExit('Credential-like file detected in deployment staging.')
 PY
 if ! id reeknee >/dev/null 2>&1; then useradd --system --home /var/lib/reeknee --create-home --shell /usr/sbin/nologin reeknee; fi

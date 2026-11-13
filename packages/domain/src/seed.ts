@@ -6,4 +6,5 @@ export const resources: Resource[] = [
   { id:'medlineplus-acl-aftercare',title:'ACL reconstruction: discharge information',publisher:'MedlinePlus / U.S. National Library of Medicine',url:'https://medlineplus.gov/ency/patientinstructions/000189.htm',summary:'General recovery and discharge education. Your own surgical team’s instructions take priority over general examples.',topic:'aftercare',type:'article',reviewStatus:'reference_only',publishedLabel:'Patient education; check source for revision date' },
 ];
 export const demoProfile: Profile = { name:'Alex',side:'unspecified',surgeryDate:null,procedure:'ACL reconstruction — synthetic demo; details unconfirmed',graftType:null,restrictions:[],demo:true };
+export const blankProfile:Profile={name:'',side:'unspecified',surgeryDate:null,procedure:'',graftType:null,restrictions:[],demo:false,onboardingCompleted:false};
 export const defaultPreferences: Preferences = {language:'en',responseStyle:'brief',encouragement:'gentle',followupsEnabled:false,timezone:'Asia/Kolkata',quietStart:21,quietEnd:8};

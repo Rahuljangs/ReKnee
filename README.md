@@ -2,7 +2,7 @@
 
 A phone-first ACL recovery companion. This build is a **private synthetic-data preview**, not a clinical product or a replacement for a prescribed recovery plan.
 
-The Expo app targets Android, iOS and a browser preview. A TypeScript backend owns authenticated records, shared memory, agent tools and durable reminders. Hive hosts model inference. No provider key belongs in the phone application. The v0.3 reliability release is deployed and verified, including real conversation regressions and saved-action recovery. Details are in `STATUS.md`.
+The Expo app targets Android, iOS and a browser preview. A TypeScript backend owns authenticated records, shared memory, agent tools and durable reminders. Hive hosts model inference. No provider key belongs in the phone application. The v0.4 authentication foundation adds Clerk production integration while the existing private preview remains active. Production sign-in awaits an owned domain and DNS verification. Details are in `STATUS.md` and `docs/AUTHENTICATION.md`.
 
 ## Run locally
 
@@ -21,6 +21,10 @@ pnpm --filter @reeknee/api worker
 On this Mac, `./scripts/run.sh` locates Codex's bundled Node runtime if Node is not on PATH. For example, `./scripts/run.sh dev:api`.
 
 The API defaults to `http://127.0.0.1:3100`. The web development app runs on port 8081. A physical phone needs the Mac's reachable LAN API address in `EXPO_PUBLIC_API_URL`; do not put secrets in any `EXPO_PUBLIC_*` variable. Use a native development build for SQLCipher and speech recognition. Expo Go does not contain the required native modules.
+
+## Authentication
+
+`AUTH_MODE=preview` and `EXPO_PUBLIC_AUTH_MODE=preview` preserve the current private preview. Clerk mode requires verified production configuration and live keys; it never falls back to a development Clerk instance. Existing preview records can be explicitly imported after sign-in, with account isolation and safe retry. Production email sign-in, webhook delivery and physical-device auth remain unverified. Follow `docs/AUTHENTICATION.md` before activation.
 
 ## AI modes
 
@@ -47,7 +51,7 @@ pnpm test
 pnpm build:web
 ```
 
-The final full workspace typecheck and all 120 automated tests passed. Domain tests use a disposable schema; API tests create and remove their own synthetic sessions. Current web and Android/iOS JavaScript exports passed. Native binaries and physical-device behavior remain unverified. See `docs/BUILD_STATUS.md` for the exact scope.
+The full workspace typecheck and 156 automated tests pass across the current package suites. Domain tests use a disposable schema; API tests create and remove their own synthetic sessions. Current web and Android/iOS JavaScript exports passed. Native binaries and physical-device behavior remain unverified. See `docs/BUILD_STATUS.md` for the exact scope.
 
 ## Important behavior
 

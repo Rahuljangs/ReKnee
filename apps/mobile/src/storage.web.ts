@@ -1,4 +1,4 @@
-// Browser persistence is deliberately limited to this tab and synthetic preview data.
+// Browser app caches are tab-scoped. Clerk manages its own authentication; no Clerk JWT is stored here.
 export async function readValue<T>(key: string): Promise<T | null> {
   const raw = globalThis.sessionStorage?.getItem(`reeknee.preview.${key}`);
   return raw ? JSON.parse(raw) : null;

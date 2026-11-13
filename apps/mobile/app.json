@@ -4,7 +4,10 @@
     "slug": "reeknee",
     "version": "0.3.0",
     "orientation": "portrait",
-    "scheme": "reeknee",
+    "scheme": [
+      "reeknee",
+      "app.reeknee.companion"
+    ],
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
@@ -35,6 +38,12 @@
         {
           "microphonePermission": "Allow ReeKnee to listen when you choose to dictate a message.",
           "speechRecognitionPermission": "Allow ReeKnee to turn your speech into an editable message."
+        }
+      ],
+      [
+        "@clerk/expo",
+        {
+          "appleSignIn": false
         }
       ]
     ],

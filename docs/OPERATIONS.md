@@ -52,6 +52,14 @@ Delivery remains in-app only. The calendar displays contributions in the account
 
 ## Current recovery point
 
-The current post-release backup is `/Users/jangs/.config/reeknee/backups/20261112T213332-32e1ec6b.pgdump.aesgcm`, created after cloud QA cleanup. It restored successfully with 26 public tables. The v0.3 pre-upgrade backup is `/Users/jangs/.config/reeknee/backups/20261112T194212-6a6c6d4a.pgdump.aesgcm`, also restore-verified. These recovery points and the separate encryption key remain private on this Mac. Backups are manual; automatic scheduling and retention are not configured.
+The current post-release backup is `/Users/jangs/.config/reeknee/backups/20261113T095608-d270ec79.pgdump.aesgcm`, created after v0.4 cloud QA cleanup. It restored successfully with 27 public tables. The v0.3 post-release backup remains preserved at `/Users/jangs/.config/reeknee/backups/20261112T213332-32e1ec6b.pgdump.aesgcm`. The v0.3 pre-upgrade backup is `/Users/jangs/.config/reeknee/backups/20261112T194212-6a6c6d4a.pgdump.aesgcm`, also restore-verified. These recovery points and the separate encryption key remain private on this Mac. Backups are manual; automatic scheduling and retention are not configured.
 
 `infrastructure/smoke-preview.py` creates and deletes one isolated synthetic account, makes one live AI research call, checks streaming/replay and schedules one private in-app reminder. It publishes no community content. Run it deliberately because it consumes the configured AI provider quota. The deployed v0.3 API and worker together used about 187 MiB at the final check; this is not a concurrency guarantee.
+
+## Clerk authentication staging (2026-11-13)
+
+Production Clerk resources and integration code are prepared, but account sign-in remains disabled because FAPI/Account Portal/email DNS is unverified. Keep `AUTH_MODE=preview` and `EXPO_PUBLIC_AUTH_MODE=preview` until activation verification succeeds. The server has a private `/etc/reeknee/clerk-secret-key` and dormant `/etc/reeknee/clerk-pending.env` (root:reeknee, 0640). The latter is not loaded by any service. Local credential files are owner-only under `~/.config/reeknee/clerk/`; no secret belongs in a release archive.
+
+The pre-authentication-upgrade encrypted backup is `/Users/jangs/.config/reeknee/backups/20261113T095016-ddf14401.pgdump.aesgcm`; restoration verified 26 public tables. Follow `AUTHENTICATION.md` for issuer/origin configuration, explicit preview import, webhook verification, provider deletion retries and native prerequisites.
+
+The v0.4 preview release is `/opt/reeknee/releases/20261113T095501Z`. Migrations 1–7 are installed; the existing 25 message/plan/reminder records were fingerprint-verified unchanged. Cloud auth/create/save/reload/export/delete and HTML/JavaScript/font byte matching passed. API and worker together used about 209 MiB at verification; no concurrency capacity claim is made.

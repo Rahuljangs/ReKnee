@@ -2,8 +2,8 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Pool, type PoolClient } from 'pg';
 import { commandSchema, chatRequestSchema } from '@reeknee/contracts';
 import type { ActivityLog, AppNotification, ChatRequest, ChatResponse, Command, CommandResult, Concern, Followup, MemoryFact, Message, Observation, Plan, Preferences, Profile, SessionResponse, Snapshot,Conversation,Reminder,Checkin,CommunityChannel,CommunityCommand,CommunityFeed,CommunityThread,CommunityResult,CommunityExport,PendingCommunityItem } from '@reeknee/contracts';
-import { initialMigration } from './migration.ts';
-import { defaultPreferences, demoProfile, resources } from './seed.ts';
+import { initialMigration,identityMigration,identityClaimRecoveryMigration } from './migration.ts';
+import { defaultPreferences, demoProfile, blankProfile, resources } from './seed.ts';
 import {DomainError} from './errors.ts';
 import {buildProgress,localDate,nextReminderOccurrence} from './recurrence.ts';
 import {createCommunityService} from './community.ts';
@@ -14,10 +14,17 @@ export {DomainError} from './errors.ts';
 export {nextReminderOccurrence,localTimeInstant,buildProgress} from './recurrence.ts';
 export type ChatTurnClaim = {status:'claimed';snapshot:Snapshot;leaseId:string}|{status:'completed';response:ChatResponse}|{status:'busy'};
 export interface FollowupProcessingResult { delivered:number;rescheduled:number;skipped:number }
+export interface ClerkAccount {userId:string;snapshot:Snapshot;existing:boolean;migratedPreview?:boolean}
 export interface Store {
   pool:Pool;
   migrate():Promise<void>;
   createDemoSession():Promise<SessionResponse>;
+  getOrCreateClerkUser(subject:string):Promise<ClerkAccount>;
+  claimPreviewForClerk(subject:string,legacyPreviewToken:string):Promise<ClerkAccount>;
+  resolveClerkUser(subject:string):Promise<string|null>;
+  deleteClerkAccount(subject:string):Promise<void>;
+  markClerkAccountDeletionComplete(subject:string):Promise<void>;
+  listPendingClerkAccountDeletions(limit?:number):Promise<Array<{subject:string;requestedAt:string}>>;
   resolveSession(token:string):Promise<string|null>;
   revokeSession(token:string):Promise<void>;
   deleteAccount(userId:string):Promise<void>;
@@ -40,6 +47,7 @@ export interface Store {
   close():Promise<void>;
 }
 type UserRow = {id:string;revision:number;profile:Profile;preferences:Preferences};
+type IdentityRow={subject:string;user_id:string|null;status:'active'|'deleted';provider_delete_pending:boolean;deleted_at:Date|null;claimed_preview_token_hash:string|null};
 type ChatRow = {fingerprint:string;status:'running'|'completed'|'failed';lease_id:string;lease_expires_at:Date;response:ChatResponse|null};
 const json=(value:unknown)=>JSON.stringify(value);
 const hash=(value:string)=>createHash('sha256').update(value).digest('hex');
@@ -53,6 +61,8 @@ function canonical(value:unknown):string {
 }
 function notFound(entity:string):never { throw new DomainError(404,'NOT_FOUND',`${entity} was not found.`); }
 function versionMatches(actual:number,expected:number) { if(actual!==expected) throw new DomainError(409,'VERSION_CONFLICT','This item changed. Refresh and try again.'); }
+function validateSubject(subject:string):void{if(typeof subject!=='string'||subject.length<1||subject.length>255||subject.trim()!==subject||/[\s\u0000-\u001f\u007f]/.test(subject))throw new DomainError(422,'INVALID_IDENTITY','The authenticated identity is invalid.');}
+function deletedAccount():never{throw new DomainError(410,'ACCOUNT_DELETED','This account has been deleted.');}
 function quietAt(date:Date,prefs:Preferences):boolean {
   if(prefs.quietStart===prefs.quietEnd) return false;
   const hour=Number(new Intl.DateTimeFormat('en-GB',{timeZone:prefs.timezone,hour:'2-digit',hourCycle:'h23'}).format(date));
@@ -86,6 +96,18 @@ export function createStore(databaseUrl:string):Store {
     } catch(error) {await client.query('ROLLBACK');throw error;} finally {client.release();}
   }
   async function bump(client:PoolClient,userId:string) {await client.query('UPDATE rk_users SET revision=revision+1 WHERE id=$1',[userId]);}
+  async function lockIdentity(client:PoolClient,subject:string):Promise<IdentityRow|undefined>{
+    // Serializes provisioning, claims and deletion even when the mapping does not yet exist.
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`reeknee:clerk:${subject}`]);
+    return (await client.query<IdentityRow>('SELECT subject,user_id,status,provider_delete_pending,deleted_at,claimed_preview_token_hash FROM rk_clerk_identities WHERE subject=$1 FOR UPDATE',[subject])).rows[0];
+  }
+  async function lockUser(client:PoolClient,userId:string):Promise<UserRow>{
+    const user=(await client.query<UserRow>('SELECT id,revision,profile,preferences FROM rk_users WHERE id=$1 FOR UPDATE',[userId])).rows[0];if(!user)notFound('User');return user;
+  }
+  async function eraseUser(client:PoolClient,userId:string):Promise<void>{
+    await client.query(`DELETE FROM rk_community_reports r WHERE (r.target_type='post' AND r.target_id IN(SELECT p.id FROM rk_community_posts p JOIN rk_community_members m ON m.id=p.member_id WHERE m.user_id=$1)) OR (r.target_type='comment' AND r.target_id IN(SELECT c.id FROM rk_community_comments c JOIN rk_community_members m ON m.id=c.member_id WHERE m.user_id=$1 OR c.post_id IN(SELECT p.id FROM rk_community_posts p JOIN rk_community_members owner ON owner.id=p.member_id WHERE owner.user_id=$1)))`,[userId]);
+    await client.query('DELETE FROM rk_users WHERE id=$1',[userId]);
+  }
   async function audit(client:PoolClient,userId:string,action:string,origin:string,entityId:string|null,data:unknown,sourceMessageId:string|null=null) {
     await client.query('INSERT INTO rk_audit(id,user_id,action,origin,entity_id,source_message_id,data) VALUES($1,$2,$3,$4,$5,$6,$7)',[randomUUID(),userId,action,origin,entityId,sourceMessageId,json(data)]);
   }
@@ -113,8 +135,8 @@ export function createStore(databaseUrl:string):Store {
     const reminders=await list<Reminder>(client,'rk_reminders',userId);
     const checkins=await list<Checkin>(client,'rk_checkins',userId);
     const defaultConversationId=conversations.find(item=>item.isDefault)!.id;
-    const provenance=await client.query<{id:string;action:string;created_at:Date}>('SELECT id,action,created_at FROM rk_audit WHERE user_id=$1 AND action IN (\'profile.update\',\'preferences.update\',\'demo.seed\') ORDER BY created_at,id',[userId]);
-    const sourcesFor=(action:string)=>provenance.rows.filter(row=>row.action===action||row.action==='demo.seed');
+    const provenance=await client.query<{id:string;action:string;created_at:Date}>("SELECT id,action,created_at FROM rk_audit WHERE user_id=$1 AND action IN ('profile.update','preferences.update','demo.seed','auth.provision','auth.preview_claim') ORDER BY created_at,id",[userId]);
+    const sourcesFor=(action:string)=>provenance.rows.filter(row=>row.action===action||['demo.seed','auth.provision','auth.preview_claim'].includes(row.action));
     const profileSources=sourcesFor('profile.update'); const preferenceSources=sourcesFor('preferences.update');
     const memories:MemoryFact[]=[
       {key:'profile',kind:'profile',text:`${user.profile.name}; ${user.profile.side} side; ${user.profile.procedure}. Graft: ${user.profile.graftType??'unknown'}. Surgery date: ${user.profile.surgeryDate??'unknown'}. Reported restrictions: ${user.profile.restrictions.length?user.profile.restrictions.join('; '):'none recorded — not confirmation of unrestricted activity'}.`,sourceIds:profileSources.map(source=>source.id),updatedAt:profileSources.at(-1)?.created_at.toISOString()??nowIso()},
@@ -177,6 +199,8 @@ export function createStore(databaseUrl:string):Store {
         // API and worker both start here. Repeating ALTER/CREATE on a current
         // schema can deadlock with live requests even when every clause is IF NOT EXISTS.
         if(![1,2,3,4,5].every(version=>versions.includes(version)))await client.query(initialMigration);
+        if(!versions.includes(6))await client.query(identityMigration);
+        if(!versions.includes(7))await client.query(identityClaimRecoveryMigration);
         await client.query('COMMIT');
       }
       catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
@@ -195,6 +219,85 @@ export function createStore(databaseUrl:string):Store {
         return {token,expiresAt,snapshot:await snapshot(client,userId)};
       });
     },
+    async getOrCreateClerkUser(subject){
+      validateSubject(subject);
+      return transaction(undefined,async client=>{
+        const identity=await lockIdentity(client,subject);
+        if(identity?.status==='deleted')deletedAccount();
+        if(identity?.user_id){await lockUser(client,identity.user_id);return {userId:identity.user_id,snapshot:await snapshot(client,identity.user_id),existing:true};}
+        const userId=randomUUID(),profile={...blankProfile,restrictions:[]},preferences={...defaultPreferences,timezone:'UTC'};
+        await client.query('INSERT INTO rk_users(id,profile,preferences) VALUES($1,$2,$3)',[userId,json(profile),json(preferences)]);
+        await client.query('INSERT INTO rk_clerk_identities(subject,user_id) VALUES($1,$2)',[subject,userId]);
+        await defaultConversation(client,userId);
+        await audit(client,userId,'auth.provision','system',null,{provider:'clerk',profile,preferences});
+        return {userId,snapshot:await snapshot(client,userId),existing:false};
+      });
+    },
+    async claimPreviewForClerk(subject,legacyPreviewToken){
+      validateSubject(subject);
+      if(typeof legacyPreviewToken!=='string'||legacyPreviewToken.length<32||legacyPreviewToken.length>256||/\s/.test(legacyPreviewToken))throw new DomainError(401,'INVALID_PREVIEW_SESSION','That preview session is unavailable or expired.');
+      return transaction(undefined,async client=>{
+        const identity=await lockIdentity(client,subject);
+        if(identity?.status==='deleted')deletedAccount();
+        const tokenHash=hash(legacyPreviewToken);
+        if(identity?.user_id&&identity.claimed_preview_token_hash===tokenHash){
+          await lockUser(client,identity.user_id);
+          return {userId:identity.user_id,snapshot:await snapshot(client,identity.user_id),existing:true,migratedPreview:true};
+        }
+        if(identity)throw new DomainError(409,'IMPORT_ALREADY_LINKED','This sign-in already has an account. Preview data was not imported.');
+        const session=(await client.query<{user_id:string}>('SELECT user_id FROM rk_sessions WHERE token_hash=$1 AND expires_at>now()',[tokenHash])).rows[0];
+        if(!session)throw new DomainError(401,'INVALID_PREVIEW_SESSION','That preview session is unavailable or expired.');
+        // User-before-session lock order matches session revocation. Recheck after
+        // waiting so a revoked/claimed token cannot succeed from a stale read.
+        const user=await lockUser(client,session.user_id);
+        const current=await client.query('SELECT 1 FROM rk_sessions WHERE token_hash=$1 AND user_id=$2 AND expires_at>now() FOR UPDATE',[tokenHash,user.id]);
+        if(!current.rowCount||!user.profile.demo)throw new DomainError(401,'INVALID_PREVIEW_SESSION','That preview session is unavailable or expired.');
+        const linked=await client.query('SELECT 1 FROM rk_clerk_identities WHERE user_id=$1',[user.id]);
+        if(linked.rowCount)throw new DomainError(409,'PREVIEW_ALREADY_CLAIMED','That preview account has already been claimed.');
+        const edits=await client.query<{data:{payload?:Record<string,unknown>}}>("SELECT data FROM rk_audit WHERE user_id=$1 AND action='profile.update'",[user.id]);
+        const editedKeys=new Set(edits.rows.flatMap(row=>Object.keys(row.data.payload??{})));
+        const fields=['name','side','surgeryDate','procedure','graftType','restrictions'] as const;
+        const preserved=Object.fromEntries(fields.filter(field=>editedKeys.has(field)).map(field=>[field,user.profile[field]]));
+        const profile:Profile={...blankProfile,...preserved,demo:false,onboardingCompleted:false};
+        await client.query('INSERT INTO rk_clerk_identities(subject,user_id,claimed_preview_token_hash) VALUES($1,$2,$3)',[subject,user.id,tokenHash]);
+        await client.query('UPDATE rk_users SET profile=$2,revision=revision+1 WHERE id=$1',[user.id,json(profile)]);
+        await client.query('DELETE FROM rk_sessions WHERE user_id=$1',[user.id]);
+        // Fence any generation started under the former preview capability.
+        await client.query("UPDATE rk_chat_turns SET status='failed',lease_expires_at=now(),updated_at=now() WHERE user_id=$1 AND status='running'",[user.id]);
+        await audit(client,user.id,'auth.preview_claim','system',null,{provider:'clerk',subject,previousProfile:user.profile,profile,preservedProfileFields:fields.filter(field=>editedKeys.has(field)),previewSessionsRevoked:true});
+        return {userId:user.id,snapshot:await snapshot(client,user.id),existing:false,migratedPreview:true};
+      });
+    },
+    async resolveClerkUser(subject){
+      validateSubject(subject);
+      const identity=(await pool.query<IdentityRow>('SELECT subject,user_id,status,provider_delete_pending,deleted_at FROM rk_clerk_identities WHERE subject=$1',[subject])).rows[0];
+      if(identity?.status==='deleted')deletedAccount();
+      return identity?.user_id??null;
+    },
+    async deleteClerkAccount(subject){
+      validateSubject(subject);
+      await transaction(undefined,async client=>{
+        const identity=await lockIdentity(client,subject);
+        if(identity?.status==='deleted')return;
+        if(identity?.user_id)await lockUser(client,identity.user_id);
+        if(identity)await client.query("UPDATE rk_clerk_identities SET status='deleted',user_id=NULL,deleted_at=now(),provider_delete_pending=true,claimed_preview_token_hash=NULL WHERE subject=$1",[subject]);
+        else await client.query("INSERT INTO rk_clerk_identities(subject,user_id,status,deleted_at,provider_delete_pending) VALUES($1,NULL,'deleted',now(),true)",[subject]);
+        if(identity?.user_id)await eraseUser(client,identity.user_id);
+      });
+    },
+    async markClerkAccountDeletionComplete(subject){
+      validateSubject(subject);
+      await transaction(undefined,async client=>{
+        const identity=await lockIdentity(client,subject);if(!identity)notFound('Identity');
+        if(identity.status!=='deleted')throw new DomainError(409,'ACCOUNT_ACTIVE','Delete the local account before completing provider deletion.');
+        await client.query('UPDATE rk_clerk_identities SET provider_delete_pending=false,provider_deleted_at=COALESCE(provider_deleted_at,now()) WHERE subject=$1',[subject]);
+      });
+    },
+    async listPendingClerkAccountDeletions(limit=20){
+      if(!Number.isInteger(limit)||limit<1||limit>100)throw new DomainError(422,'INVALID_LIMIT','The deletion batch size is invalid.');
+      const rows=await pool.query<{subject:string;deleted_at:Date}>('SELECT subject,deleted_at FROM rk_clerk_identities WHERE provider_delete_pending AND status=\'deleted\' ORDER BY deleted_at,subject LIMIT $1',[limit]);
+      return rows.rows.map(row=>({subject:row.subject,requestedAt:row.deleted_at.toISOString()}));
+    },
     async resolveSession(token) {
       if(typeof token!=='string'||token.length<32||token.length>256) return null;
       const result=await pool.query<{user_id:string}>('SELECT user_id FROM rk_sessions WHERE token_hash=$1 AND expires_at>now()',[hash(token)]);
@@ -207,9 +310,11 @@ export function createStore(databaseUrl:string):Store {
       if(result.rows[0]) await transaction(result.rows[0].user_id,async client=>{await client.query('DELETE FROM rk_sessions WHERE token_hash=$1',[tokenHash]);});
     },
     async deleteAccount(userId) {
+      const identity=(await pool.query<{subject:string}>('SELECT subject FROM rk_clerk_identities WHERE user_id=$1',[userId])).rows[0];
+      if(identity){await store.deleteClerkAccount(identity.subject);return;}
       await transaction(userId,async client=>{
-        await client.query(`DELETE FROM rk_community_reports r WHERE (r.target_type='post' AND r.target_id IN(SELECT p.id FROM rk_community_posts p JOIN rk_community_members m ON m.id=p.member_id WHERE m.user_id=$1)) OR (r.target_type='comment' AND r.target_id IN(SELECT c.id FROM rk_community_comments c JOIN rk_community_members m ON m.id=c.member_id WHERE m.user_id=$1 OR c.post_id IN(SELECT p.id FROM rk_community_posts p JOIN rk_community_members owner ON owner.id=p.member_id WHERE owner.user_id=$1)))`,[userId]);
-        await client.query('DELETE FROM rk_users WHERE id=$1',[userId]);
+        if((await client.query('SELECT 1 FROM rk_clerk_identities WHERE user_id=$1',[userId])).rowCount)throw new DomainError(409,'IDENTITY_CHANGED','This preview was claimed while deletion was starting. Sign in to manage the linked account.');
+        await eraseUser(client,userId);
       });
     },
     async getSnapshot(userId) {return transaction(userId,client=>snapshot(client,userId));},
