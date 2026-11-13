@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Pool, type PoolClient } from 'pg';
-import { commandSchema, chatRequestSchema, aiConsentSchema, hasCurrentAiConsent } from '@reeknee/contracts';
+import { commandSchema, chatRequestSchema, aiConsentSchema, hasCurrentAiConsent, timezoneSchema } from '@reeknee/contracts';
 import type { ActivityLog, AppNotification, ChatRequest, ChatResponse, Command, CommandResult, Concern, Followup, MemoryFact, Message, Observation, Plan, Preferences, Profile, SessionResponse, Snapshot,Conversation,Reminder,Checkin,CommunityChannel,CommunityCommand,CommunityFeed,CommunityThread,CommunityResult,CommunityExport,PendingCommunityItem } from '@reeknee/contracts';
 import { initialMigration,identityMigration,identityClaimRecoveryMigration,providerIdentityMigration,assistantReportMigration,identityNamespaceMigration,aiConsentMigration,chatBudgetMigration,deletionLedgerMigration } from './migration.ts';
 import { defaultPreferences, demoProfile, blankProfile, resources } from './seed.ts';
@@ -28,7 +28,7 @@ export interface Store {
   requireAiConsent(userId:string):Promise<void>;
   createDemoSession():Promise<SessionResponse>;
   bindIdentityIssuer(provider:AuthProvider,issuer:string):Promise<void>;
-  getOrCreateAccount(provider:AuthProvider,subject:string):Promise<AccountRecord>;
+  getOrCreateAccount(provider:AuthProvider,subject:string,initialTimezone?:string):Promise<AccountRecord>;
   claimPreviewAccount(provider:AuthProvider,subject:string,legacyPreviewToken:string):Promise<AccountRecord>;
   resolveAccount(provider:AuthProvider,subject:string):Promise<string|null>;
   deleteProviderAccount(provider:AuthProvider,subject:string):Promise<void>;
@@ -259,13 +259,15 @@ export function createStore(databaseUrl:string):Store {
         if(existing.issuer!==issuer)throw new DomainError(503,'IDENTITY_PROJECT_MISMATCH','The authentication project does not match this data store.');
       });
     },
-    async getOrCreateAccount(provider,subject){
+    async getOrCreateAccount(provider,subject,initialTimezone){
       validateProvider(provider);validateSubject(subject);
+      const zone=timezoneSchema.safeParse(initialTimezone??'UTC');
+      if(!zone.success)throw new DomainError(422,'INVALID_TIMEZONE','Choose a valid time zone.');
       return transaction(undefined,async client=>{
         const identity=await lockIdentity(client,provider,subject);
         if(identity?.status==='deleted')deletedAccount();
         if(identity?.user_id){await lockUser(client,identity.user_id);return {userId:identity.user_id,snapshot:await snapshot(client,identity.user_id),existing:true};}
-        const userId=randomUUID(),profile={...blankProfile,restrictions:[]},preferences={...defaultPreferences,timezone:'UTC'};
+        const userId=randomUUID(),profile={...blankProfile,restrictions:[]},preferences={...defaultPreferences,timezone:zone.data};
         await client.query('INSERT INTO rk_users(id,profile,preferences) VALUES($1,$2,$3)',[userId,json(profile),json(preferences)]);
         await client.query('INSERT INTO rk_account_identities(subject,user_id,provider) VALUES($1,$2,$3)',[subject,userId,provider]);
         await defaultConversation(client,userId);
@@ -465,7 +467,14 @@ export function createStore(databaseUrl:string):Store {
             if(!preferences.followupsEnabled) await cancelScheduled(client,userId);break;
           }
           case 'profile.update': {
-            const profile={...user!.profile,...command.payload};
+            const {onboardingTimezone,...profileChanges}=command.payload;
+            if(onboardingTimezone!==undefined){
+              if(origin!=='ui'||user!.profile.onboardingCompleted)throw new DomainError(409,'ONBOARDING_COMPLETE','Use Preferences to change the time zone after setup.');
+              const preferences={...user!.preferences,timezone:onboardingTimezone};
+              await client.query('UPDATE rk_users SET preferences=$2 WHERE id=$1',[userId,json(preferences)]);
+              await audit(client,userId,'preferences.update',origin,null,{payload:{timezone:onboardingTimezone},onboarding:true});
+            }
+            const profile={...user!.profile,...profileChanges};
             await client.query('UPDATE rk_users SET profile=$2 WHERE id=$1',[userId,json(profile)]);
             if(command.payload.side!==undefined&&command.payload.side!==user!.profile.side) await cancelScheduled(client,userId);break;
           }

@@ -1,4 +1,12 @@
 import type { AccountAuth } from './authContext';
+import type {Snapshot} from '@reeknee/contracts';
+
+/** A cached incomplete profile must not initialize a draft before bootstrap hydration. */
+export function accountEntryScreen(mode:'preview'|'firebase',snapshot:Pick<Snapshot,'profile'>|null,loading:boolean){
+  if(!snapshot)return loading?'loading':'welcome';
+  if(mode==='firebase'&&!snapshot.profile.onboardingCompleted)return loading?'loading':'onboarding';
+  return 'app';
+}
 
 export type PreviewSession = { token: string; expiresAt: string; cacheId: string; kind?: 'preview' };
 export type AccountSession = PreviewSession | { kind: 'firebase'; subject: string; cacheId: string };

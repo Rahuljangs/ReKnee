@@ -9,6 +9,7 @@ import {changesReminderSchedule} from './notificationSync';
 import {cancelDeviceReminders} from './localNotifications';
 import { readValue, writeValue } from './storage';
 import { createSessionFence, readSessionCache, type SessionCache } from './sessionScope';
+import {detectedTimezone} from './timezone';
 import { useAccountAuth } from './authContext';
 import { accountCacheKey, accountToken, authenticatedAccountRequest, firebaseCacheId, accountViewIdentity, previewViewIdentity, canShowAccount, legacyBridgePath, type AccountSession, type PreviewSession } from './accountSession';
 
@@ -183,7 +184,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const owner:Session={kind:'firebase',subject:identity.userId,cacheId:firebaseCacheId(identity.userId)};
     session.current=owner;setVisibleOwner(accountViewIdentity(identity));revision.current=-1;setSnapshot(null);queued.current=[];setQueue([]);
     try{
-      const result=await authenticatedRequest<BootstrapResponse>(owner,'/v1/account/bootstrap',importPreview?{legacyPreviewToken:legacy!.token,confirmLegacyImport:true}:{});
+      const result=await authenticatedRequest<BootstrapResponse>(owner,'/v1/account/bootstrap',importPreview?{legacyPreviewToken:legacy!.token,confirmLegacyImport:true}:{timezone:detectedTimezone()});
       if(!fence.current(scope))return;
       await restoreCache(owner,scope);
       if(!fence.current(scope))return;

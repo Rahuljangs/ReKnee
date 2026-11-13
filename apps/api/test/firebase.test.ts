@@ -36,6 +36,18 @@ const admin=createStore(base),store=createStore(url.toString());let remoteFails=
 const app=await createServer({store,agent:createAgent({provider:'demo'}),provider:'demo',origins:[origin],auth:{provider:'firebase',issuer:`https://securetoken.google.com/${project}`,verify:async(token,_origin,options)=>{purposes.push(options?.purpose);if(!token.startsWith('synthetic-'))throw new DomainError(401,'UNAUTHORIZED','Sign in.');return {subject:token,sessionId:token};},revokeSession:async()=>{},deleteUser:async()=>{if(remoteFails)throw new Error('No private provider payload');}}});
 before(async()=>{await admin.pool.query(`CREATE SCHEMA ${schema}`);await store.migrate();await app.ready();});after(async()=>{await app.close();await store.close();await admin.pool.query(`DROP SCHEMA ${schema} CASCADE`);await admin.close();});
 const headers=(sub:string)=>({authorization:`Bearer ${sub}`});
+test('bootstrap timezone is validated and used only on creation; onboarding saves visible correction together with profile',async()=>{
+ const sub=`synthetic-${randomUUID()}`,request=(payload:unknown)=>app.inject({method:'POST',url:'/v1/account/bootstrap',headers:headers(sub),payload:payload as Record<string,unknown>});
+ assert.equal((await request({timezone:'not/a-zone'})).statusCode,400);assert.equal(await store.resolveAccount('firebase',sub),null);
+ const first=await request({timezone:'Asia/Calcutta'});assert.equal(first.statusCode,200,first.body);assert.equal(first.json().snapshot.preferences.timezone,'Asia/Calcutta');
+ assert.equal((await request({timezone:'UTC'})).json().snapshot.preferences.timezone,'Asia/Calcutta');
+ const completed=await app.inject({method:'POST',url:'/v1/commands',headers:headers(sub),payload:{operationId:randomUUID(),type:'profile.update',payload:{name:'Synthetic',onboardingCompleted:true,onboardingTimezone:'America/New_York'}}});
+ assert.equal(completed.statusCode,200,completed.body);assert.equal(completed.json().snapshot.profile.onboardingCompleted,true);assert.equal(completed.json().snapshot.preferences.timezone,'America/New_York');assert.equal(completed.json().snapshot.progress.timezone,'America/New_York');
+ assert.equal((await request({timezone:'Asia/Kolkata'})).json().snapshot.preferences.timezone,'America/New_York');
+ const other=`synthetic-${randomUUID()}`,legacy=await store.createDemoSession();
+ const invalidImport=await app.inject({method:'POST',url:'/v1/account/bootstrap',headers:headers(other),payload:{legacyPreviewToken:legacy.token,confirmLegacyImport:true,timezone:'UTC'}});
+ assert.equal(invalidImport.statusCode,400);assert.ok(await store.resolveSession(legacy.token));
+});
 test('Firebase bootstrap, own reply report, isolation, preview import and pre-bootstrap deletion use provider-scoped accounts',async()=>{
  const a=`synthetic-${randomUUID()}`,b=`synthetic-${randomUUID()}`;
  assert.equal((await app.inject({url:'/health'})).json().authentication,'firebase');

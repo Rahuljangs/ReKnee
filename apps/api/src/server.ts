@@ -67,8 +67,9 @@ export async function createServer(options:ServerOptions) {
     if(!options.auth)throw new DomainError(503,'AUTH_NOT_CONFIGURED','Account sign-in is not available yet. Your preview is still available.');
     const identity=await options.auth.verify(tokenFrom(req),req.headers.origin);
     const body=accountBootstrapSchema.parse(req.body??{});
-    const result=body.legacyPreviewToken?await store.claimPreviewAccount(options.auth.provider??'clerk',identity.subject,body.legacyPreviewToken):await store.getOrCreateAccount(options.auth.provider??'clerk',identity.subject);
-    return {snapshot:result.snapshot,existing:result.existing,migratedPreview:body.legacyPreviewToken?true:undefined};
+    const importing='legacyPreviewToken' in body;
+    const result=importing?await store.claimPreviewAccount(options.auth.provider??'clerk',identity.subject,body.legacyPreviewToken):await store.getOrCreateAccount(options.auth.provider??'clerk',identity.subject,body.timezone);
+    return {snapshot:result.snapshot,existing:result.existing,migratedPreview:importing?true:undefined};
   });
   if(options.auth){
     async function legacyActor(req:FastifyRequest){

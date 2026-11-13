@@ -1,4 +1,5 @@
 import { z } from 'zod';
+export const timezoneSchema=z.string().trim().min(1).max(100).refine(v=>{try{new Intl.DateTimeFormat('en',{timeZone:v});return true}catch{return false}});
 
 export type Side = 'left' | 'right' | 'unspecified';
 export type ConcernStatus = 'open' | 'monitoring' | 'awaiting_update' | 'user_reports_resolved';
@@ -24,7 +25,7 @@ export interface Resource { id: string; title: string; publisher: string; url: s
 export interface Preferences { language: 'en' | 'hi' | 'hinglish'; responseStyle: 'brief' | 'detailed'; encouragement: 'gentle' | 'direct'; followupsEnabled: boolean; timezone: string; quietStart: number; quietEnd: number }
 export interface Profile { name: string; side: Side; surgeryDate: string | null; procedure: string; graftType: string | null; restrictions: string[]; demo: boolean;onboardingCompleted?:boolean }
 export interface AccountBootstrapResponse {snapshot:Snapshot;existing:boolean;migratedPreview?:boolean}
-export const accountBootstrapSchema=z.union([z.object({}).strict(),z.object({legacyPreviewToken:z.string().min(32).max(256),confirmLegacyImport:z.literal(true)}).strict()]);
+export const accountBootstrapSchema=z.union([z.object({timezone:timezoneSchema.optional()}).strict(),z.object({legacyPreviewToken:z.string().min(32).max(256),confirmLegacyImport:z.literal(true)}).strict()]);
 export type AuthProvider='clerk'|'firebase';
 export const assistantReportSchema=z.object({reason:z.enum(['unsafe','incorrect','offensive','privacy','other']),details:z.string().trim().max(1000).optional()}).strict();
 export type AssistantReportInput=z.infer<typeof assistantReportSchema>;
@@ -43,7 +44,7 @@ const short = z.string().trim().min(1).max(200);
 const detail = z.string().trim().max(3000);
 const side = z.enum(['left','right','unspecified']);
 const base = { operationId: z.string().uuid(), sourceMessageId: z.string().uuid().optional() };
-const timezone=z.string().max(100).refine(v=>{try{new Intl.DateTimeFormat('en',{timeZone:v});return true}catch{return false}});
+const timezone=timezoneSchema;
 const category=z.enum(['exercise','nutrition','supplement','general']);
 const localTime=z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 const reminderPayload=z.object({title:short,detail:detail.default(''),localTimes:z.array(localTime).min(1).max(8),weekdays:z.array(z.number().int().min(0).max(6)).min(1).max(7),timezone,startDate:z.iso.date(),enabled:z.boolean(),planId:z.string().uuid().optional(),taskId:z.string().uuid().optional()});
@@ -57,7 +58,7 @@ export const commandSchema = z.discriminatedUnion('type', [
  z.object({...base, type:z.literal('followup.schedule'),payload:z.object({concernId:z.string().uuid(),expectedVersion:z.number().int().positive(),dueAt:z.iso.datetime()})}),
  z.object({...base, type:z.literal('followup.cancel'),entityId:z.string().uuid(),payload:z.object({})}),
  z.object({...base, type:z.literal('preferences.update'),payload:z.object({language:z.enum(['en','hi','hinglish']).optional(),responseStyle:z.enum(['brief','detailed']).optional(),encouragement:z.enum(['gentle','direct']).optional(),followupsEnabled:z.boolean().optional(),timezone:z.string().max(100).refine(v=>{try{new Intl.DateTimeFormat('en',{timeZone:v});return true}catch{return false}}).optional(),quietStart:z.number().int().min(0).max(23).optional(),quietEnd:z.number().int().min(0).max(23).optional()})}),
- z.object({...base, type:z.literal('profile.update'),payload:z.object({name:z.string().trim().max(200).optional(),side:side.optional(),surgeryDate:z.iso.date().nullable().optional(),procedure:z.string().trim().max(200).optional(),graftType:short.nullable().optional(),restrictions:z.array(short).max(20).optional(),onboardingCompleted:z.boolean().optional()})}),
+ z.object({...base, type:z.literal('profile.update'),payload:z.object({name:z.string().trim().max(200).optional(),side:side.optional(),surgeryDate:z.iso.date().nullable().optional(),procedure:z.string().trim().max(200).optional(),graftType:short.nullable().optional(),restrictions:z.array(short).max(20).optional(),onboardingCompleted:z.boolean().optional(),onboardingTimezone:timezone.optional()}).refine(v=>v.onboardingTimezone===undefined||v.onboardingCompleted===true)}),
  z.object({...base, type:z.literal('notification.read'),entityId:z.string().uuid(),payload:z.object({})}),
  z.object({...base,type:z.literal('reminder.create'),payload:reminderPayload}),
  z.object({...base,type:z.literal('reminder.update'),entityId:z.string().uuid(),expectedVersion:z.number().int().positive(),payload:reminderPayload}),

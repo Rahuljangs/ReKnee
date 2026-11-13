@@ -36,12 +36,21 @@ function removeUnusedCapabilities(entitlements,appleEnabled){
   if(!appleEnabled)delete entitlements['com.apple.developer.applesignin'];
   return entitlements;
 }
+function disableUnusedRemoteMessaging(app){
+  // Expo bundles FCM on Android even when only local notifications are used.
+  // Firebase documents both flags as necessary to prevent automatic registration.
+  for(const name of ['firebase_messaging_auto_init_enabled','firebase_analytics_collection_enabled']){
+    AndroidConfig.Manifest.addMetaDataItemToMainApplication(app,name,'false');
+  }
+  return app;
+}
 function withPrivateStorage(config,{appleEnabled=false}={}){
   config=withAndroidManifest(config,config=>{
     const app=AndroidConfig.Manifest.getMainApplicationOrThrow(config.modResults);
     app.$['android:allowBackup']='false';
     app.$['android:fullBackupContent']='@xml/reeknee_backup_rules';
     app.$['android:dataExtractionRules']='@xml/reeknee_data_extraction_rules';
+    disableUnusedRemoteMessaging(app);
     return config;
   });
   config=withDangerousMod(config,['android',async config=>{
@@ -63,5 +72,6 @@ function withPrivateStorage(config,{appleEnabled=false}={}){
 module.exports=withPrivateStorage;
 module.exports.protectAppDelegate=protectAppDelegate;
 module.exports.removeUnusedCapabilities=removeUnusedCapabilities;
+module.exports.disableUnusedRemoteMessaging=disableUnusedRemoteMessaging;
 module.exports.backupRules=backupRules;
 module.exports.extractionRules=extractionRules;

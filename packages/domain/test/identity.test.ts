@@ -4,7 +4,8 @@ import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {Pool} from 'pg';
 import {accountBootstrapSchema} from '@reeknee/contracts';
 import type {Command} from '@reeknee/contracts';
-import {createStore,DomainError} from '../src/index.ts';
+import {createStore,DomainError,buildProgress,nextReminderOccurrence} from '../src/index.ts';
+import {localDate} from '../src/recurrence.ts';
 import {initialMigration,identityMigration} from '../src/migration.ts';
 import {demoProfile,defaultPreferences} from '../src/seed.ts';
 
@@ -30,6 +31,53 @@ test('concurrent Clerk provisioning is idempotent and creates a blank real profi
   assert.equal(await store.resolveClerkUser(sub),results[0]!.userId);
   const identities=await store.pool.query('SELECT user_id FROM rk_clerk_identities WHERE subject=$1',[sub]);assert.equal(identities.rowCount,1);
   const sessions=await store.pool.query('SELECT token_hash FROM rk_sessions WHERE user_id=$1',[results[0]!.userId]);assert.equal(sessions.rowCount,0);
+});
+test('detected timezone initializes only a new account and never replaces an existing chosen timezone',async()=>{
+  const sub=subject(),first=await store.getOrCreateAccount('firebase',sub,'Asia/Calcutta');
+  assert.equal(first.snapshot.preferences.timezone,'Asia/Calcutta');assert.equal(first.snapshot.progress.today,localDate(new Date(first.snapshot.serverTime),'Asia/Calcutta'));
+  const again=await store.getOrCreateAccount('firebase',sub,'America/New_York');assert.equal(again.snapshot.preferences.timezone,'Asia/Calcutta');
+  await store.execute(first.userId,command({type:'preferences.update',payload:{timezone:'Pacific/Auckland'}}));
+  assert.equal((await store.getOrCreateAccount('firebase',sub,'UTC')).snapshot.preferences.timezone,'Pacific/Auckland');
+  const invalid=subject();await assert.rejects(store.getOrCreateAccount('firebase',invalid,'not/a-zone'),errorCode('INVALID_TIMEZONE'));assert.equal(await store.resolveAccount('firebase',invalid),null);
+  const utcSubject=subject(),utc=await store.getOrCreateAccount('firebase',utcSubject,'UTC');
+  assert.equal((await store.getOrCreateAccount('firebase',utcSubject,'Asia/Kolkata')).snapshot.preferences.timezone,'UTC');
+  const legacy=await preview();await store.execute(legacy.userId,command({type:'preferences.update',payload:{timezone:'America/Los_Angeles'}}));
+  const importedSubject=subject(),imported=await store.claimPreviewAccount('firebase',importedSubject,legacy.token);
+  assert.equal(imported.snapshot.preferences.timezone,'America/Los_Angeles');assert.equal(imported.snapshot.profile.onboardingCompleted,false);
+  assert.equal((await store.getOrCreateAccount('firebase',importedSubject,'Asia/Kolkata')).snapshot.preferences.timezone,'America/Los_Angeles');
+  assert.equal((await store.getSnapshot(utc.userId)).preferences.timezone,'UTC');
+  const racing=subject(),results=await Promise.all(['Asia/Kolkata','America/New_York'].map(zone=>store.getOrCreateAccount('firebase',racing,zone)));
+  assert.equal(results[0]!.userId,results[1]!.userId);assert.equal(results[0]!.snapshot.preferences.timezone,results[1]!.snapshot.preferences.timezone);
+});
+test('onboarding confirms profile and timezone atomically, retries once, and cannot replace a completed account zone',async()=>{
+  const account=await store.getOrCreateAccount('firebase',subject(),'UTC');
+  const draft=command({type:'profile.update',payload:{name:'Synthetic',onboardingCompleted:true,onboardingTimezone:'Asia/Kolkata'}});
+  const first=await store.execute(account.userId,draft);assert.equal(first.snapshot.profile.onboardingCompleted,true);assert.equal(first.snapshot.preferences.timezone,'Asia/Kolkata');assert.equal(first.snapshot.progress.timezone,'Asia/Kolkata');
+  assert.equal('onboardingTimezone' in first.snapshot.profile,false);
+  assert.equal((await store.execute(account.userId,draft)).duplicate,true);
+  await assert.rejects(store.execute(account.userId,command({type:'profile.update',payload:{onboardingCompleted:true,onboardingTimezone:'UTC'}})),errorCode('ONBOARDING_COMPLETE'));
+  assert.equal((await store.getSnapshot(account.userId)).preferences.timezone,'Asia/Kolkata');
+  const invalid=await store.getOrCreateAccount('firebase',subject(),'UTC');
+  await assert.rejects(store.execute(invalid.userId,command({type:'profile.update',payload:{name:'Must not save',onboardingCompleted:true,onboardingTimezone:'not/a-zone'}})),errorCode('INVALID_COMMAND'));
+  const unchanged=await store.getSnapshot(invalid.userId);assert.equal(unchanged.profile.name,'');assert.equal(unchanged.profile.onboardingCompleted,false);assert.equal(unchanged.preferences.timezone,'UTC');
+});
+test('concurrent onboarding confirmations have one atomic winner and replay cannot revert a later explicit preference',async()=>{
+  const account=await store.getOrCreateAccount('firebase',subject(),'UTC');
+  const drafts=['Asia/Kolkata','America/New_York'].map(zone=>command({type:'profile.update',payload:{name:zone,onboardingCompleted:true,onboardingTimezone:zone}}));
+  const results=await Promise.allSettled(drafts.map(draft=>store.execute(account.userId,draft)));
+  assert.equal(results.filter(result=>result.status==='fulfilled').length,1);
+  const rejected=results.find(result=>result.status==='rejected');assert.ok(rejected?.status==='rejected'&&errorCode('ONBOARDING_COMPLETE')(rejected.reason));
+  const current=await store.getSnapshot(account.userId);assert.equal(current.profile.name,current.preferences.timezone);assert.equal(current.profile.onboardingCompleted,true);
+  await store.execute(account.userId,command({type:'preferences.update',payload:{timezone:'Pacific/Auckland'}}));
+  const winner=results.findIndex(result=>result.status==='fulfilled');const replay=await store.execute(account.userId,drafts[winner]!);
+  assert.equal(replay.duplicate,true);assert.equal(replay.snapshot.preferences.timezone,'Pacific/Auckland');
+});
+test('local progress date and a 9am reminder agree across UTC midnight boundaries',()=>{
+  const instant=new Date('2026-11-13T18:31:00Z'),zone='Asia/Calcutta';
+  assert.equal(buildProgress([],zone,instant).today,'2026-11-14');
+  assert.equal(buildProgress([],'America/Los_Angeles',new Date('2026-11-14T00:01:00Z')).today,'2026-11-13');
+  const due=nextReminderOccurrence({timezone:zone,startDate:'2026-11-14',localTimes:['09:00'],weekdays:[0,1,2,3,4,5,6],enabled:true},instant);
+  assert.equal(due?.localDate,'2026-11-14');assert.equal(due?.dueAt,'2026-11-14T03:30:00.000Z');
 });
 test('Clerk subjects isolate records and onboarding stores only user-supplied recovery details',async()=>{
   const a=await store.getOrCreateClerkUser(subject()),b=await store.getOrCreateClerkUser(subject());await note(a.userId);

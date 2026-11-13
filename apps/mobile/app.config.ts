@@ -19,7 +19,15 @@ export default ({config}:ConfigContext):ExpoConfig=>{
   const projectId=process.env.EXPO_PUBLIC_EAS_PROJECT_ID||'2617601f-0480-47e0-81ed-ba551eef40e9';
   return {...config,name:'ReeKnee',slug:'reeknee',owner:'reeknee-app',icon:'./assets/icon.png',plugins,
     ios:{...config.ios,usesAppleSignIn:apple},
-    android:{...config.android,adaptiveIcon:{backgroundColor:'#205E51',foregroundImage:'./assets/adaptive-icon.png',monochromeImage:'./assets/notification.png'},blockedPermissions:['android.permission.SCHEDULE_EXACT_ALARM','android.permission.USE_EXACT_ALARM']},
+    android:{...config.android,adaptiveIcon:{backgroundColor:'#205E51',foregroundImage:'./assets/adaptive-icon.png',monochromeImage:'./assets/notification.png'},blockedPermissions:[
+      'android.permission.SCHEDULE_EXACT_ALARM','android.permission.USE_EXACT_ALARM',
+      // Bundled modules declare these, but ReeKnee has no overlays, shared media,
+      // biometric unlock or remote push registration. Local reminders remain enabled.
+      'android.permission.SYSTEM_ALERT_WINDOW',
+      'android.permission.READ_EXTERNAL_STORAGE','android.permission.WRITE_EXTERNAL_STORAGE',
+      'android.permission.USE_BIOMETRIC','android.permission.USE_FINGERPRINT',
+      'com.google.android.c2dm.permission.RECEIVE',
+    ]},
     web:{...config.web,favicon:'./assets/favicon.png'},
     extra:{...config.extra,previewOnly:true,...(projectId?{eas:{projectId}}:{})},
   };

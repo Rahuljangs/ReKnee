@@ -1,10 +1,22 @@
 import { test } from 'node:test';
 import { authConfiguration } from '../src/authConfiguration.ts';
 import assert from 'node:assert/strict';
-import { accountCacheKey, accountToken, authenticatedAccountRequest, accountViewIdentity, canShowAccount, firebaseCacheId, previewViewIdentity, legacyBridgePath } from '../src/accountSession.ts';
+import { accountCacheKey, accountToken, authenticatedAccountRequest, accountViewIdentity, canShowAccount, firebaseCacheId, previewViewIdentity, legacyBridgePath,accountEntryScreen } from '../src/accountSession.ts';
 
 const account = subject => ({ kind: 'firebase', subject, cacheId: firebaseCacheId(subject) });
 const authFor = (userId, sessionId = 'session-1') => ({ configured: true, ready: true, userId, sessionId, displayName: null, getToken: async () => 'current-token', signOut: async () => {} });
+test('onboarding mounts only after fresh bootstrap hydration; later refresh does not remount a user draft',()=>{
+  const cached={profile:{onboardingCompleted:false},preferences:{timezone:'UTC'}};
+  const fresh={...cached,preferences:{timezone:'Asia/Kolkata'}};
+  const phases=[accountEntryScreen('firebase',null,true),accountEntryScreen('firebase',cached,true),accountEntryScreen('firebase',fresh,true),accountEntryScreen('firebase',fresh,false)];
+  assert.deepEqual(phases,['loading','loading','loading','onboarding']);
+  // The first mount can now initialize from fresh server settings. Ordinary refreshes
+  // keep the same branch/component identity, preserving the user's in-progress edits.
+  assert.equal(accountEntryScreen('firebase',{...fresh,preferences:{timezone:'America/New_York'}},false),'onboarding');
+  assert.equal(accountEntryScreen('firebase',{...fresh,profile:{onboardingCompleted:true}},false),'app');
+  assert.equal(accountEntryScreen('firebase',null,false),'welcome');
+  assert.equal(accountEntryScreen('preview',cached,true),'app');
+});
 test('Firebase caches cannot overwrite a preview or another signed-in account', () => {
   const preview = { token: 'legacy-token', expiresAt: 'later', cacheId: 'preview-id' };
   assert.equal(accountCacheKey(preview, 'queue'), 'queue');
