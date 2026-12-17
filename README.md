@@ -1,5 +1,7 @@
 # ReeKnee
 
+The December 2026 workspace backup and restoration instructions are in [Workspace archive](docs/WORKSPACE_ARCHIVE.md).
+
 A phone-first ACL recovery companion. Version 0.5 adds Firebase accounts and native build preparation. It remains a **private preview using synthetic recovery data for verification**, not a clinical release or a replacement for a prescribed recovery plan.
 
 The Expo app targets Android, iOS and a browser preview. A TypeScript backend owns authenticated records, shared memory, agent tools and durable reminders. Hive hosts model inference. No provider key belongs in the phone application. Firebase Authentication uses the project’s free provided domains; a purchased domain is not required for this setup. Clerk is historical, inactive integration code. Deployment and live-login results are recorded separately in `STATUS.md` and `docs/AUTHENTICATION.md`.
